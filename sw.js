@@ -1,5 +1,5 @@
 /* Service worker: la app carga sin internet. Cache del "cascarón" + actualización en segundo plano. */
-var CACHE = 'mam-v7';
+var CACHE = 'mam-v8';
 var SHELL = ['./', 'index.html', 'core.js', 'app.js', 'manifest.json', 'icon.svg'];
 
 self.addEventListener('install', function (e) {

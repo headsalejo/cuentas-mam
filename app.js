@@ -15,7 +15,7 @@
       state: j('mam.state', { queue: [], recent: [] }), hist: j('mam.hist', {}), lastPago: store.getItem('mam.lastpago') || '',
       screen: 'main', locked: true, sessionPin: null, lastActive: now(), keypad: '', msg: '', toast: '', syncing: false, syncMsg: '',
       fails: 0, failUntil: 0, form: null, mode: null, newPin: null, changing: false,
-      view: 'home', depth: 0, yw: null, balLoading: false, balErr: ''
+      view: 'home', depth: 0, balLoading: false, balErr: ''
     };
     var hist = o.history !== undefined ? o.history : g.history;
     function j(k, d) { try { var v = store.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
@@ -89,7 +89,6 @@
       render(); if (g.scrollTo) g.scrollTo(0, 0);
     }
     function go(v) {
-      if (v === 'form') S.yw = null; // la ventana de años se recalcula al abrir el formulario
       if (S.view === v) return;
       if (S.view === 'home' && hist && hist.pushState) hist.pushState({ v: v }, '');
       S.view = v; S.depth = 1; render(); if (g.scrollTo) g.scrollTo(0, 0);
@@ -228,7 +227,7 @@
       var it = S.state.recent.filter(function (x) { return x.id === id; })[0]; if (!it) return;
       var m = it.mov;
       S.form = { concepto: m.concepto, categoria: m.categoria, pago: m.pago, detalle: m.detalle || '', total: String(m.total).replace('.', ','), year: m.year, month: m.month, editId: id, errors: [] };
-      S.yw = null; if (S.view === 'form') render(); else go('form');
+      if (S.view === 'form') render(); else go('form');
     }
 
     // --- vistas ---
@@ -300,18 +299,14 @@
     // selector propio de mes y año (botones): las listas nativas no abren en el ícono de iOS 15
     function cap(x) { return x.charAt(0).toUpperCase() + x.slice(1); }
     function monthPicker(f, t) {
-      var maxStart = t.year - 3, ys = S.yw;
-      if (ys == null) ys = Math.min(Math.max(f.year - 2, MIN_YEAR), maxStart);
-      S.yw = ys = Math.min(Math.max(ys, MIN_YEAR), Math.max(maxStart, MIN_YEAR));
       var months = C.MESES.map(function (m, i) {
         var n = i + 1; return '<button class="pick' + (n === f.month ? ' sel' : '') + (n === t.month && f.year === t.year ? ' now' : '') + '" data-act="month" data-v="' + n + '" aria-pressed="' + (n === f.month) + '">' + cap(m.slice(0, 3)) + '</button>';
       }).join('');
-      var years = '<button class="pick arrow" data-act="year-prev" aria-label="Años anteriores"' + (ys <= MIN_YEAR ? ' disabled' : '') + '>‹</button>';
-      for (var y = ys; y <= ys + 4; y++) years += '<button class="pick' + (y === f.year ? ' sel' : '') + '" data-act="year" data-v="' + y + '" aria-pressed="' + (y === f.year) + '">' + y + '</button>';
-      years += '<button class="pick arrow" data-act="year-next" aria-label="Años siguientes"' + (ys >= maxStart ? ' disabled' : '') + '>›</button>';
+      var years = []; for (var y = MIN_YEAR; y <= t.year + 1; y++) years.push(y);
       var other = f.month !== t.month || f.year !== t.year;
       return '<p class="sumline' + (other ? ' warn' : '') + '" data-k="mes-sel">' + (other ? '⚠ Anotando en ' : 'Anotando en ') + '<b>' + esc(C.MESES[f.month - 1] + ' ' + f.year) + '</b>' + (other ? ' (no es el mes actual)' : '') + '</p>' +
-        '<div class="mgrid" data-k="months">' + months + '</div><div class="ybar" data-k="years">' + years + '</div>';
+        '<div class="mgrid" data-k="months">' + months + '</div>' +
+        '<h2>Año</h2><select data-k="year">' + years.map(function (y) { return '<option' + (y === f.year ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select>';
     }
     function viewForm() {
       var f = S.form, cats = S.lists[f.concepto] || [], t = today();
@@ -350,9 +345,6 @@
       else if (a === 'edit') edit(v);
       else if (a === 'cancel-edit') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); back(); }
       else if (a === 'month') { f.month = Number(v); render(); }
-      else if (a === 'year') { f.year = Number(v); render(); }
-      else if (a === 'year-prev') { S.yw -= 5; render(); }
-      else if (a === 'year-next') { S.yw += 5; render(); }
       else if (a === 'go-form') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); go('form'); }
       else if (a === 'open-cuentas') openCuentas();
       else if (a === 'reload-bal') loadBalance();
@@ -374,6 +366,10 @@
     root.addEventListener('input', function (e) {
       touch(); var k = e.target.getAttribute && e.target.getAttribute('data-k');
       if (k === 'total') S.form.total = e.target.value; else if (k === 'detalle') S.form.detalle = e.target.value;
+    });
+    root.addEventListener('change', function (e) {
+      touch(); var k = e.target.getAttribute && e.target.getAttribute('data-k');
+      if (k === 'year') S.form.year = Number(e.target.value);
     });
     if (o.autoTimers !== false) {
       setInterval(tick, 10000); setInterval(doSync, SYNC_EVERY_MS);
