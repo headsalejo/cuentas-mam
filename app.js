@@ -2,7 +2,7 @@
 (function (g) {
   'use strict';
   var C = g.MamCore;
-  var LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
+  var MIN_YEAR = 2015, MAX_MONTHS = 14, LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
@@ -15,13 +15,13 @@
       state: j('mam.state', { queue: [], recent: [] }), hist: j('mam.hist', {}), lastPago: store.getItem('mam.lastpago') || '',
       screen: 'main', locked: true, sessionPin: null, lastActive: now(), keypad: '', msg: '', toast: '', syncing: false, syncMsg: '',
       fails: 0, failUntil: 0, form: null, mode: null, newPin: null, changing: false,
-      view: 'home', depth: 0, bal: null, balLoading: false, balErr: ''
+      view: 'home', depth: 0, balLoading: false, balErr: ''
     };
     var hist = o.history !== undefined ? o.history : g.history;
     function j(k, d) { try { var v = store.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
     function save(k, v) { store.setItem(k, JSON.stringify(v)); }
     function saveState() { save('mam.state', S.state); }
-    S.bal = j('mam.balance', null);
+    S.bals = j('mam.bals', {}); S.cm = null; S.balTok = 0; // cuentas por mes: {"2026-12": {data, at}}
     function cleanLists(l) { l.pagos = (l.pagos || []).filter(function (x) { return x !== 'Pago'; }); return l; } // "Pago" es un estado de cobro, no un medio de pago
     cleanLists(S.lists);
 
@@ -95,20 +95,32 @@
     function back() { var hadDepth = S.depth; toHome(); if (hadDepth && hist && hist.back) hist.back(); }
     function onPop() { toHome(); }
 
-    // --- cuentas del mes en curso ---
+    // --- cuentas por mes (arranca en el mes en curso; se puede ir a meses anteriores) ---
+    function ymKey(y, m) { return y + '-' + m; }
+    function ymIdx(y, m) { return y * 12 + m - 1; }
     async function loadBalance() {
-      if (S.balLoading || S.locked || !S.sessionPin || !S.cfg) return;
-      var t = today(); S.balLoading = true; S.balErr = ''; S.syncMsg = ''; render();
+      if (S.locked || !S.sessionPin || !S.cfg) return;
+      var tok = ++S.balTok, y = S.cm.year, m = S.cm.month; S.balLoading = true; S.balErr = ''; S.syncMsg = ''; render();
       try {
-        await doSync();
+        if (C.pendingCount(S.state)) await doSync();
         if (S.locked || !S.sessionPin) return;
-        var r = await api('balance', { year: t.year, month: t.month });
-        if (r && r.ok) { S.bal = { year: r.year, month: r.month, data: { ingreso: r.ingreso, egreso: r.egreso }, at: now() }; save('mam.balance', S.bal); }
-        else applyStop(r && r.error, r && r.retryMs);
-      } catch (e) { S.balErr = 'offline'; }
-      finally { S.balLoading = false; render(); }
+        var r = await api('balance', { year: y, month: m });
+        if (r && r.ok) {
+          S.bals[ymKey(y, m)] = { data: { ingreso: r.ingreso, egreso: r.egreso }, at: now() };
+          var ks = Object.keys(S.bals).sort(function (a, c) { return S.bals[c].at - S.bals[a].at; });
+          ks.slice(MAX_MONTHS).forEach(function (k) { delete S.bals[k]; });
+          save('mam.bals', S.bals);
+        } else if (tok === S.balTok) applyStop(r && r.error, r && r.retryMs);
+      } catch (e) { if (tok === S.balTok) S.balErr = 'offline'; }
+      finally { if (tok === S.balTok) { S.balLoading = false; render(); } } // si el usuario ya cambió de mes, esta respuesta no pisa la pantalla
     }
-    function openCuentas() { go('cuentas'); loadBalance(); }
+    function shiftMonth(d) {
+      var t = today(), i = ymIdx(S.cm.year, S.cm.month) + d;
+      if (i > ymIdx(t.year, t.month) || i < ymIdx(MIN_YEAR, 1)) return;
+      S.cm = { year: Math.floor(i / 12), month: i % 12 + 1 }; loadBalance();
+    }
+    function currentMonth() { S.cm = today(); loadBalance(); }
+    function openCuentas() { S.cm = today(); go('cuentas'); loadBalance(); }
 
     function flash(msg) { S.toast = msg; render(); setTimeout(function () { S.toast = ''; render(); }, 2500); }
     /** Botón ↻: envía lo pendiente y reemplaza la lista de enviados por lo que hay hoy en el Sheet. */
@@ -253,25 +265,33 @@
         (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
         '<p class="foot"><button class="linkbtn" data-act="change-pin" data-k="change-pin">Cambiar PIN</button></p>' + toast() + '</div>';
     }
-    function blockHtml(title, cls, blk) {
+    function blockHtml(title, cls, blk, empty) {
       var rows = blk.items.map(function (it) {
         return '<div class="barrow"><div class="bartop"><span>' + esc(it.name) + '</span><span>' + fmt(it.amount) + ' · ' + it.pct + '%</span></div><div class="bar' + (it.other ? ' other' : '') + '"><i style="width:' + it.width + '%"></i></div></div>';
       }).join('');
-      return '<section class="blk ' + cls + '" data-k="blk-' + cls + '"><h2>' + title + '</h2><div class="amt">' + fmt(blk.total) + '</div>' + (rows || '<p class="muted">Sin movimientos este mes.</p>') + '</section>';
+      return '<section class="blk ' + cls + '" data-k="blk-' + cls + '"><h2>' + title + '</h2><div class="amt">' + fmt(blk.total) + '</div>' + (rows || '<p class="muted">' + esc(empty) + '</p>') + '</section>';
+    }
+    function mname(y, m) { return C.MESES[m - 1] + ' ' + y; }
+    function navBtn(act, label, sub, dis, cls) {
+      return '<button class="' + (cls || '') + '" data-act="' + act + '" data-k="' + act + '"' + (dis ? ' disabled' : '') + '>' + label + '<small>' + sub + '</small></button>';
     }
     function viewCuentas() {
-      var t = today(), b = S.bal && S.bal.year === t.year && S.bal.month === t.month ? C.applyPending(S.bal.data, S.state, t.year, t.month) : null, body, foot = '';
+      var t = today(), cm = S.cm || t, i = ymIdx(cm.year, cm.month), it = ymIdx(t.year, t.month), name = mname(cm.year, cm.month);
+      var pi = i - 1, ni = i + 1, pm = { year: Math.floor(pi / 12), month: pi % 12 + 1 }, nm = { year: Math.floor(ni / 12), month: ni % 12 + 1 };
+      var ab = function (x) { return C.MESES[x.month - 1].slice(0, 3) + (x.year !== cm.year ? ' ' + x.year : ''); };
+      var ent = S.bals[ymKey(cm.year, cm.month)], b = ent ? C.applyPending(ent.data, S.state, cm.year, cm.month) : null, body, foot = '';
       if (b) {
-        var sal = C.saldoOf(b), sign = sal > 0 ? '+ ' : sal < 0 ? '− ' : '';
-        body = blockHtml('Ingresos', 'ing', C.buildBlock(b.ingreso, 3)) + blockHtml('Gastos', 'egr', C.buildBlock(b.egreso, 3)) +
+        var sal = C.saldoOf(b), sign = sal > 0 ? '+ ' : sal < 0 ? '− ' : '', empty = 'Sin movimientos en ' + name + '.';
+        body = blockHtml('Ingresos', 'ing', C.buildBlock(b.ingreso, 3), empty) + blockHtml('Gastos', 'egr', C.buildBlock(b.egreso, 3), empty) +
           '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div></section>';
-        foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(S.bal.at) + '</p>';
+        foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
       } else {
         body = '<section class="blk ing"><h2>Ingresos</h2></section><section class="blk egr"><h2>Gastos</h2></section><section class="blk saldo"><h2>Saldo</h2></section>' +
-          '<p class="muted" data-k="bal-msg">' + (S.balLoading ? 'Cargando…' : S.balErr ? 'Sin conexión. Todavía no hay datos guardados.' : 'No se pudieron cargar las cuentas.') + '</p>';
+          '<p class="muted" data-k="bal-msg">' + (S.balLoading ? 'Cargando…' : S.balErr ? 'Sin conexión. No tengo guardados los datos de ' + esc(name) + '.' : 'No se pudieron cargar las cuentas.') + '</p>';
       }
       return '<div data-k="cuentas"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar las cuentas') + '</div>' +
-        '<h1 class="ttl">Cuentas de ' + C.MESES[t.month - 1] + ' ' + t.year + '</h1>' + body + foot + toast() + '</div>';
+        '<div class="mnav" data-k="mnav">' + navBtn('prev-month', '‹ Anterior', i <= ymIdx(MIN_YEAR, 1) ? '&nbsp;' : ab(pm), i <= ymIdx(MIN_YEAR, 1)) + navBtn('cur-month', 'Mes en curso', i === it ? 'estás acá' : ab(t), i === it, 'cur') + navBtn('next-month', 'Siguiente ›', i >= it ? '&nbsp;' : ab(nm), i >= it) + '</div>' +
+        '<h1 class="ttl" data-k="ttl">Cuentas de ' + name + '</h1>' + body + foot + toast() + '</div>';
     }
     function viewForm() {
       var f = S.form, cats = S.lists[f.concepto] || [], t = today(), years = [];
@@ -314,6 +334,9 @@
       else if (a === 'go-form') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); go('form'); }
       else if (a === 'open-cuentas') openCuentas();
       else if (a === 'reload-bal') loadBalance();
+      else if (a === 'prev-month') shiftMonth(-1);
+      else if (a === 'next-month') shiftMonth(1);
+      else if (a === 'cur-month') currentMonth();
       else if (a === 'back') back();
       else if (a === 'sync') doSync();
       else if (a === 'retry') checkStatus();
