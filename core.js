@@ -1,0 +1,133 @@
+/* Lógica pura de la app (sin DOM). Testeada en tests/. */
+(function (g) {
+  'use strict';
+  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var DEFAULT_LISTS = {
+    Egreso: ['Comida', 'Otros gastos', 'AleM Cosas', 'Servicios', 'Cigarrillos', 'Salidas', 'Celular', 'Medicamentos', 'Impuestos'],
+    Ingreso: ['Tortas', 'Otros ingresos', 'Postres', 'Decoracion', 'Remeras', 'Jubilación', 'AleM Cosas', 'Carteles', 'Bandejas', 'Eventos', 'Platos'],
+    pagos: ['Efectivo', 'Débito Ale', 'Transferencia', 'Tarjeta Alejo', 'Tarjeta', 'MP', 'Regalo', 'Pago']
+  };
+  var MAX_TOTAL = 1e9, MAX_RECENT = 30, MAX_HIST = 30;
+
+  /** "1.500,50" -> 1500.5 ; "1500" ; "1.500" -> 1500 ; "12.5" -> 12.5 ; inválido -> NaN */
+  function parseAmount(s) {
+    s = String(s == null ? '' : s).trim().replace(/\s|\$/g, '');
+    if (!/^\d[\d.,]*$/.test(s)) return NaN;
+    var n;
+    if (s.indexOf(',') >= 0) {
+      if ((s.match(/,/g) || []).length > 1) return NaN;
+      var parts = s.split(',');
+      if (!/^\d{1,3}(\.\d{3})*$|^\d+$/.test(parts[0])) return NaN;
+      if (!/^\d{1,2}$/.test(parts[1])) return NaN;
+      n = Number(parts[0].replace(/\./g, '') + '.' + parts[1]);
+    } else if (s.indexOf('.') >= 0) {
+      if (/^\d{1,3}(\.\d{3})+$/.test(s)) n = Number(s.replace(/\./g, '')); // puntos de miles
+      else if (/^\d+\.\d{1,2}$/.test(s)) n = Number(s);                    // decimal con punto
+      else return NaN;
+    } else n = Number(s);
+    return isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+  }
+
+  function validateMov(m, now, lists) {
+    var errors = [], L = lists || DEFAULT_LISTS;
+    if (!m) return { ok: false, errors: ['movimiento vacío'] };
+    var maxYear = new Date(now).getFullYear() + 1;
+    if (!(Number.isInteger(m.year) && m.year >= 2015 && m.year <= maxYear)) errors.push('Elegí un año válido');
+    if (!(Number.isInteger(m.month) && m.month >= 1 && m.month <= 12)) errors.push('Elegí un mes válido');
+    if (m.concepto !== 'Egreso' && m.concepto !== 'Ingreso') errors.push('Elegí Gasto o Ingreso');
+    else if (L[m.concepto].indexOf(m.categoria) < 0) errors.push('Elegí una categoría');
+    if (L.pagos.indexOf(m.pago) < 0) errors.push('Elegí la forma de pago');
+    if (typeof m.total !== 'number' || !isFinite(m.total) || m.total <= 0) errors.push('Escribí un monto mayor a cero');
+    else if (m.total > MAX_TOTAL) errors.push('El monto es demasiado grande');
+    if (typeof m.detalle === 'string' && m.detalle.length > 80) errors.push('El detalle es muy largo (máx. 80)');
+    return { ok: !errors.length, errors: errors };
+  }
+
+  function newId() {
+    if (g.crypto && g.crypto.randomUUID) return g.crypto.randomUUID();
+    return 'id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
+  function trimRecent(state) {
+    while (state.recent.length > MAX_RECENT) {
+      var i = state.recent.length - 1;
+      while (i >= 0 && state.recent[i].status === 'pending') i--;
+      if (i < 0) break;
+      state.recent.splice(i, 1);
+    }
+  }
+
+  function enqueueAdd(state, mov, id) {
+    id = id || newId();
+    state.queue.push({ type: 'add', id: id, mov: mov });
+    state.recent.unshift({ id: id, mov: mov, fila: null, status: 'pending', err: null });
+    trimRecent(state);
+    return id;
+  }
+
+  /** Corrige un movimiento ya anotado. Devuelve false si no existe. */
+  function editMovement(state, id, mov) {
+    var it = find(state.recent, id);
+    if (!it) return false;
+    it.mov = mov; it.status = 'pending'; it.err = null;
+    var q = find(state.queue, id);
+    if (q) q.mov = mov;
+    else if (it.fila != null) state.queue.push({ type: 'update', id: id, fila: it.fila, mov: mov });
+    else state.queue.push({ type: 'add', id: id, mov: mov });
+    return true;
+  }
+
+  var STOP = { auth: 1, no_pin: 1, locked: 1, busy: 1, server: 1 };
+  /** Envía la cola en orden. send(op) -> Promise<resp>; si rechaza = sin conexión. */
+  async function sync(state, send) {
+    var res = { sent: 0, failed: 0, stopped: null, retryMs: null };
+    while (state.queue.length) {
+      var op = state.queue[0], r;
+      try { r = await send(op); } catch (e) { res.stopped = 'offline'; break; }
+      var it = find(state.recent, op.id);
+      if (r && r.ok) {
+        state.queue.shift(); res.sent++;
+        if (it) { it.status = 'sent'; it.err = null; if (r.fila != null) it.fila = r.fila; }
+        continue;
+      }
+      var code = (r && r.error) || 'server';
+      if (STOP[code]) { res.stopped = code; res.retryMs = (r && r.retryMs) || null; break; }
+      state.queue.shift(); res.failed++;
+      if (it) { it.status = 'error'; it.err = (r && r.message) || code; }
+    }
+    return res;
+  }
+
+  function pendingCount(state) { return state.queue.length; }
+
+  /** Historial de detalles por categoría para sugerencias. */
+  function addHistory(hist, categoria, detalle) {
+    detalle = String(detalle || '').trim();
+    if (!detalle) return hist;
+    var arr = (hist[categoria] || []).filter(function (d) { return d.toLowerCase() !== detalle.toLowerCase(); });
+    arr.unshift(detalle);
+    hist[categoria] = arr.slice(0, MAX_HIST);
+    return hist;
+  }
+  function suggestions(hist, categoria, prefix) {
+    var p = String(prefix || '').toLowerCase();
+    return (hist[categoria] || []).filter(function (d) { return !p || d.toLowerCase().indexOf(p) === 0; }).slice(0, 8);
+  }
+
+  async function hashPin(pin, salt) {
+    var data = new TextEncoder().encode(salt + ':' + pin);
+    var buf = await g.crypto.subtle.digest('SHA-256', data);
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+
+  function shouldLock(lastActive, now, limitMs) { return now - lastActive >= limitMs; }
+
+  function monthLabel(y, m) { return MESES[m - 1] + ' ' + y; }
+
+  g.MamCore = {
+    MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
+    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount,
+    addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : window);
