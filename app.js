@@ -6,6 +6,7 @@
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
+  function hhmm(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 
   function start(o) {
     var root = o.root, store = o.storage, doFetch = o.fetch || g.fetch.bind(g), now = o.now || Date.now;
@@ -13,11 +14,16 @@
       cfg: j('mam.cfg', null), pin: j('mam.pin', null), lists: j('mam.lists', C.DEFAULT_LISTS),
       state: j('mam.state', { queue: [], recent: [] }), hist: j('mam.hist', {}), lastPago: store.getItem('mam.lastpago') || '',
       screen: 'main', locked: true, sessionPin: null, lastActive: now(), keypad: '', msg: '', toast: '', syncing: false, syncMsg: '',
-      fails: 0, failUntil: 0, form: null, mode: null, newPin: null, changing: false
+      fails: 0, failUntil: 0, form: null, mode: null, newPin: null, changing: false,
+      view: 'home', depth: 0, bal: null, balLoading: false, balErr: ''
     };
+    var hist = o.history !== undefined ? o.history : g.history;
     function j(k, d) { try { var v = store.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
     function save(k, v) { store.setItem(k, JSON.stringify(v)); }
     function saveState() { save('mam.state', S.state); }
+    S.bal = j('mam.balance', null);
+    function cleanLists(l) { l.pagos = (l.pagos || []).filter(function (x) { return x !== 'Pago'; }); return l; } // "Pago" es un estado de cobro, no un medio de pago
+    cleanLists(S.lists);
 
     // --- enlace de instalación: #k=CLAVE&u=URL ---
     var h = (o.hash || '').replace(/^#/, '');
@@ -75,6 +81,35 @@
         if (!res.stopped) refreshLists();
       } finally { S.syncing = false; render(); }
     }
+    // --- navegación (el botón Atrás de Android vuelve al inicio en vez de cerrar la app) ---
+    function toHome() {
+      S.view = 'home'; S.depth = 0;
+      if (S.form.editId) S.form = freshForm({ concepto: S.form.concepto, pago: S.form.pago, year: S.form.year, month: S.form.month });
+      render(); if (g.scrollTo) g.scrollTo(0, 0);
+    }
+    function go(v) {
+      if (S.view === v) return;
+      if (S.view === 'home' && hist && hist.pushState) hist.pushState({ v: v }, '');
+      S.view = v; S.depth = 1; render(); if (g.scrollTo) g.scrollTo(0, 0);
+    }
+    function back() { var hadDepth = S.depth; toHome(); if (hadDepth && hist && hist.back) hist.back(); }
+    function onPop() { toHome(); }
+
+    // --- cuentas del mes en curso ---
+    async function loadBalance() {
+      if (S.balLoading || S.locked || !S.sessionPin || !S.cfg) return;
+      var t = today(); S.balLoading = true; S.balErr = ''; S.syncMsg = ''; render();
+      try {
+        await doSync();
+        if (S.locked || !S.sessionPin) return;
+        var r = await api('balance', { year: t.year, month: t.month });
+        if (r && r.ok) { S.bal = { year: r.year, month: r.month, data: { ingreso: r.ingreso, egreso: r.egreso }, at: now() }; save('mam.balance', S.bal); }
+        else applyStop(r && r.error, r && r.retryMs);
+      } catch (e) { S.balErr = 'offline'; }
+      finally { S.balLoading = false; render(); }
+    }
+    function openCuentas() { go('cuentas'); loadBalance(); }
+
     function flash(msg) { S.toast = msg; render(); setTimeout(function () { S.toast = ''; render(); }, 2500); }
     /** Botón ↻: envía lo pendiente y reemplaza la lista de enviados por lo que hay hoy en el Sheet. */
     async function refreshRecent() {
@@ -91,11 +126,11 @@
       finally { S.refreshing = false; render(); }
     }
     async function refreshLists() {
-      try { var r = await api('lists'); if (r && r.ok && r.lists && r.lists.Egreso.length) { S.lists = r.lists; save('mam.lists', S.lists); render(); } } catch (e) { /* sin red */ }
+      try { var r = await api('lists'); if (r && r.ok && r.lists && r.lists.Egreso.length) { S.lists = cleanLists(r.lists); save('mam.lists', S.lists); render(); } } catch (e) { /* sin red */ }
     }
 
     // --- PIN / bloqueo ---
-    function lock() { S.locked = true; S.sessionPin = null; S.keypad = ''; S.msg = ''; S.changing = false; S.newPin = null; if (S.pin) S.mode = 'unlock'; }
+    function lock() { S.locked = true; S.sessionPin = null; S.keypad = ''; S.msg = ''; S.changing = false; S.newPin = null; S.view = 'home'; S.depth = 0; if (S.pin) S.mode = 'unlock'; }
     function forgetPin(mode) { lock(); S.pin = null; store.removeItem('mam.pin'); S.mode = mode; }
     async function storePin(pin) { var salt = C.newId(); S.pin = { salt: salt, hash: await C.hashPin(pin, salt) }; save('mam.pin', S.pin); }
     async function checkStatus() {
@@ -172,14 +207,14 @@
       saveState();
       S.toast = f.editId ? 'Corregido ✓' : 'Guardado ✓';
       S.form = freshForm({ concepto: mov.concepto, pago: mov.pago, year: mov.year, month: mov.month });
-      render(); touch(); doSync();
+      touch(); back(); doSync();
       setTimeout(function () { S.toast = ''; render(); }, 2500);
     }
     function edit(id) {
       var it = S.state.recent.filter(function (x) { return x.id === id; })[0]; if (!it) return;
       var m = it.mov;
       S.form = { concepto: m.concepto, categoria: m.categoria, pago: m.pago, detalle: m.detalle || '', total: String(m.total).replace('.', ','), year: m.year, month: m.month, editId: id, errors: [] };
-      render(); if (g.scrollTo) g.scrollTo(0, 0);
+      if (S.view === 'form') render(); else go('form');
     }
 
     // --- vistas ---
@@ -198,20 +233,52 @@
     function chips(items, sel, act) {
       return items.map(function (x) { return '<button class="chip' + (x === sel ? ' sel' : '') + '" data-act="' + act + '" data-v="' + esc(x) + '">' + esc(x) + '</button>'; }).join('');
     }
-    function viewMain() {
-      var f = S.form, cats = S.lists[f.concepto] || [], t = today(), years = [];
-      for (var y = 2015; y <= t.year + 1; y++) years.push(y);
-      var pend = C.pendingCount(S.state);
-      var sug = C.suggestions(S.hist, f.categoria || '', '').map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
-      var errs = f.errors.length ? '<div class="err" data-k="errors">' + f.errors.map(esc).join('<br>') + '</div>' : '';
-      var recent = S.state.recent.slice(0, 10).map(function (r) {
+    function toast() { return '<div class="toast' + (S.toast ? ' show' : '') + '" data-k="toast">' + esc(S.toast) + '</div>'; }
+    function refreshBtn(act, label) {
+      return '<button class="refresh' + (S.refreshing || S.balLoading ? ' spin' : '') + '" data-act="' + act + '" data-k="' + (act === 'refresh' ? 'refresh' : 'reload-bal') + '" aria-label="' + label + '" title="Actualizar"' + (S.refreshing || S.balLoading ? ' disabled' : '') + '>↻</button>';
+    }
+    function viewHome() {
+      var t = today(), pend = C.pendingCount(S.state);
+      var recent = S.state.recent.slice(0, 15).map(function (r) {
         var st = r.status === 'sent' ? '✓' : r.status === 'error' ? '⚠ ' + esc(r.err) : '⏳ pendiente';
         return '<li class="' + r.status + '"><div><b>' + fmt(r.mov.total) + '</b> · ' + esc(r.mov.categoria) + (r.mov.detalle ? ' · ' + esc(r.mov.detalle) : '') +
           '<br><small>' + (r.mov.concepto === 'Egreso' ? 'Gasto' : 'Ingreso') + ' · ' + esc(C.monthLabel(r.mov.year, r.mov.month)) + ' · ' + esc(r.mov.pago) + ' · ' + st + '</small></div>' +
           '<button class="btn small" data-act="edit" data-v="' + esc(r.id) + '">Corregir</button></li>';
       }).join('');
-      return '<header><h1>Cuentas de mamá</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
+      return '<div data-k="home"><header><h1>Cuentas de mamá</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
         (S.syncMsg ? '<p class="note">' + esc(S.syncMsg) + '</p>' : '') +
+        '<button class="bigbtn nav" data-act="open-cuentas" data-k="open-cuentas"><span>Cuentas de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
+        '<button class="bigbtn primary" data-act="go-form" data-k="go-form">+ Anotar</button>' +
+        '<div class="h2row"><h2>Últimas anotaciones</h2>' + refreshBtn('refresh', 'Actualizar la lista') + '</div>' +
+        (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
+        '<p class="foot"><button class="linkbtn" data-act="change-pin" data-k="change-pin">Cambiar PIN</button></p>' + toast() + '</div>';
+    }
+    function blockHtml(title, cls, blk) {
+      var rows = blk.items.map(function (it) {
+        return '<div class="barrow"><div class="bartop"><span>' + esc(it.name) + '</span><span>' + fmt(it.amount) + ' · ' + it.pct + '%</span></div><div class="bar' + (it.other ? ' other' : '') + '"><i style="width:' + it.width + '%"></i></div></div>';
+      }).join('');
+      return '<section class="blk ' + cls + '" data-k="blk-' + cls + '"><h2>' + title + '</h2><div class="amt">' + fmt(blk.total) + '</div>' + (rows || '<p class="muted">Sin movimientos este mes.</p>') + '</section>';
+    }
+    function viewCuentas() {
+      var t = today(), b = S.bal && S.bal.year === t.year && S.bal.month === t.month ? C.applyPending(S.bal.data, S.state, t.year, t.month) : null, body, foot = '';
+      if (b) {
+        var sal = C.saldoOf(b), sign = sal > 0 ? '+ ' : sal < 0 ? '− ' : '';
+        body = blockHtml('Ingresos', 'ing', C.buildBlock(b.ingreso, 3)) + blockHtml('Gastos', 'egr', C.buildBlock(b.egreso, 3)) +
+          '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div></section>';
+        foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(S.bal.at) + '</p>';
+      } else {
+        body = '<section class="blk ing"><h2>Ingresos</h2></section><section class="blk egr"><h2>Gastos</h2></section><section class="blk saldo"><h2>Saldo</h2></section>' +
+          '<p class="muted" data-k="bal-msg">' + (S.balLoading ? 'Cargando…' : S.balErr ? 'Sin conexión. Todavía no hay datos guardados.' : 'No se pudieron cargar las cuentas.') + '</p>';
+      }
+      return '<div data-k="cuentas"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar las cuentas') + '</div>' +
+        '<h1 class="ttl">Cuentas de ' + C.MESES[t.month - 1] + ' ' + t.year + '</h1>' + body + foot + toast() + '</div>';
+    }
+    function viewForm() {
+      var f = S.form, cats = S.lists[f.concepto] || [], t = today(), years = [];
+      for (var y = 2015; y <= t.year + 1; y++) years.push(y);
+      var sug = C.suggestions(S.hist, f.categoria || '', '').map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
+      var errs = f.errors.length ? '<div class="err" data-k="errors">' + f.errors.map(esc).join('<br>') + '</div>' : '';
+      return '<div data-k="form"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button></div><h1 class="ttl">' + (f.editId ? 'Corregir' : 'Anotar') + '</h1>' +
         (f.editId ? '<div class="banner">Estás corrigiendo un movimiento <button class="btn small" data-act="cancel-edit">Cancelar</button></div>' : '') +
         '<div class="seg"><button class="' + (f.concepto === 'Egreso' ? 'sel' : '') + '" data-act="concepto" data-v="Egreso">Gasto</button><button class="' + (f.concepto === 'Ingreso' ? 'sel' : '') + '" data-act="concepto" data-v="Ingreso">Ingreso</button></div>' +
         '<h2>Categoría</h2><div class="chips" data-k="cats">' + chips(cats, f.categoria, 'cat') + '</div>' +
@@ -220,12 +287,9 @@
         '<h2>Pago</h2><div class="chips" data-k="pagos">' + chips(S.lists.pagos, f.pago, 'pago') + '</div>' +
         '<h2>Mes</h2><div class="row"><select data-k="month">' + C.MESES.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === f.month ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>' +
         '<select data-k="year">' + years.map(function (y) { return '<option' + (y === f.year ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
-        errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : 'Guardar') + '</button>' +
-        '<div class="h2row"><h2>Últimos movimientos</h2><button class="refresh' + (S.refreshing ? ' spin' : '') + '" data-act="refresh" data-k="refresh" aria-label="Actualizar la lista" title="Actualizar"' + (S.refreshing ? ' disabled' : '') + '>↻</button></div>' +
-        (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
-        '<p class="foot"><button class="linkbtn" data-act="change-pin" data-k="change-pin">Cambiar PIN</button></p>' +
-        '<div class="toast' + (S.toast ? ' show' : '') + '" data-k="toast">' + esc(S.toast) + '</div>';
+        errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : 'Guardar') + '</button>' + toast() + '</div>';
     }
+    function viewMain() { return S.view === 'form' ? viewForm() : S.view === 'cuentas' ? viewCuentas() : viewHome(); }
     function render() {
       var focus = root.querySelector && root.querySelector(':focus');
       var fk = focus && focus.getAttribute && focus.getAttribute('data-k'), pos = focus && focus.selectionStart;
@@ -246,7 +310,11 @@
       else if (a === 'pago') { f.pago = v; f.errors = []; render(); }
       else if (a === 'save') save1();
       else if (a === 'edit') edit(v);
-      else if (a === 'cancel-edit') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); render(); }
+      else if (a === 'cancel-edit') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); back(); }
+      else if (a === 'go-form') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); go('form'); }
+      else if (a === 'open-cuentas') openCuentas();
+      else if (a === 'reload-bal') loadBalance();
+      else if (a === 'back') back();
       else if (a === 'sync') doSync();
       else if (a === 'retry') checkStatus();
       else if (a === 'refresh') refreshRecent();
@@ -264,13 +332,14 @@
     if (o.autoTimers !== false) {
       setInterval(tick, 10000); setInterval(doSync, SYNC_EVERY_MS);
       if (g.addEventListener) {
+        g.addEventListener('popstate', onPop);
         g.addEventListener('online', doSync);
         g.document && g.document.addEventListener('visibilitychange', function () { if (!g.document.hidden) { tick(); doSync(); } });
       }
     }
     render();
     if (S.cfg && !S.pin) checkStatus();
-    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered, refreshRecent: refreshRecent };
+    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered, refreshRecent: refreshRecent, popstate: onPop, loadBalance: loadBalance };
   }
   g.MamApp = { start: start };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

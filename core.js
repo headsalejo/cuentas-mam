@@ -5,7 +5,7 @@
   var DEFAULT_LISTS = {
     Egreso: ['Comida', 'Otros gastos', 'AleM Cosas', 'Servicios', 'Cigarrillos', 'Salidas', 'Celular', 'Medicamentos', 'Impuestos'],
     Ingreso: ['Tortas', 'Otros ingresos', 'Postres', 'Decoracion', 'Remeras', 'Jubilación', 'AleM Cosas', 'Carteles', 'Bandejas', 'Eventos', 'Platos'],
-    pagos: ['Efectivo', 'Débito Ale', 'Transferencia', 'Tarjeta Alejo', 'Tarjeta', 'MP', 'Regalo', 'Pago']
+    pagos: ['Efectivo', 'Débito Ale', 'Transferencia', 'Tarjeta Alejo', 'Tarjeta', 'MP', 'Regalo']
   };
   var MAX_TOTAL = 1e9, MAX_RECENT = 30, MAX_HIST = 30;
 
@@ -136,13 +136,49 @@
     return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
   }
 
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function sumOf(a) { return a.reduce(function (x, y) { return x + y; }, 0); }
+
+  /** Porcentajes enteros que siempre suman 100 (método del mayor resto). */
+  function percents(vals) {
+    var tot = sumOf(vals); if (tot <= 0) return vals.map(function () { return 0; });
+    var raw = vals.map(function (v) { return v * 100 / tot; }), fl = raw.map(Math.floor), left = 100 - sumOf(fl);
+    raw.map(function (r, i) { return { i: i, f: r - fl[i] }; }).sort(function (a, b) { return b.f - a.f || a.i - b.i; }).slice(0, left).forEach(function (x) { fl[x.i]++; });
+    return fl;
+  }
+
+  /** {total, cats:[{categoria,total}]} -> las 3 principales (+ "Otras" si hay más) con porcentaje y ancho de barra. */
+  function buildBlock(block, topN) {
+    topN = topN || 3;
+    var pos = (block.cats || []).filter(function (c) { return c.total > 0; }).sort(function (a, b) { return b.total - a.total; });
+    var items = pos.slice(0, topN).map(function (c) { return { name: c.categoria, amount: c.total, other: false }; }), rest = pos.slice(topN);
+    if (rest.length) items.push({ name: 'Otras', amount: round2(sumOf(rest.map(function (c) { return c.total; }))), other: true });
+    var denom = sumOf(items.map(function (i) { return i.amount; })), pcts = percents(items.map(function (i) { return i.amount; }));
+    items.forEach(function (it, i) { it.pct = pcts[i]; it.width = denom ? Math.round(it.amount * 1000 / denom) / 10 : 0; });
+    return { total: round2(block.total || 0), items: items };
+  }
+
+  /** Suma al balance del servidor lo que está pendiente de enviar (solo altas del mismo mes). */
+  function applyPending(bal, state, year, month) {
+    var b = JSON.parse(JSON.stringify(bal));
+    state.queue.forEach(function (op) {
+      var m = op.mov; if (op.type !== 'add' || !m || m.year !== year || m.month !== month) return;
+      var blk = m.concepto === 'Ingreso' ? b.ingreso : b.egreso, c = null;
+      blk.total = round2(blk.total + m.total);
+      for (var i = 0; i < blk.cats.length; i++) if (blk.cats[i].categoria === m.categoria) c = blk.cats[i];
+      if (c) c.total = round2(c.total + m.total); else blk.cats.push({ categoria: m.categoria, total: m.total });
+    });
+    return b;
+  }
+  function saldoOf(bal) { return round2(bal.ingreso.total - bal.egreso.total); }
+
   function shouldLock(lastActive, now, limitMs) { return now - lastActive >= limitMs; }
 
   function monthLabel(y, m) { return MESES[m - 1] + ' ' + y; }
 
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
-    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent,
+    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, buildBlock: buildBlock, applyPending: applyPending, saldoOf: saldoOf,
     addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

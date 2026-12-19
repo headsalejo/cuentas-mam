@@ -36,6 +36,13 @@ input.big{font-size:30px;font-weight:600}.row{display:flex;gap:8px}
 .refresh{width:46px;height:46px;border:0;border-radius:50%;background:#e3e6ec;font-size:26px;line-height:1;color:#1f3764}.refresh:disabled{opacity:.7}
 .refresh.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.refresh.spin{animation:none;opacity:.5}}
+.bigbtn{display:flex;justify-content:space-between;align-items:center;width:100%;border:0;border-radius:16px;padding:20px 18px;font-size:22px;font-weight:600;margin-top:12px;text-align:left}
+.bigbtn.nav{background:#1f3764;color:#fff}.bigbtn.primary{background:#2e7d33;color:#fff;justify-content:center}
+.topbar{display:flex;justify-content:space-between;align-items:center;padding-top:12px}.back{border:0;background:none;font-size:20px;color:#1f3764;padding:10px 4px}.ttl{font-size:24px;margin:6px 0 4px}
+.blk{background:#fff;border-radius:16px;padding:14px 16px;margin-top:12px}.blk h2{margin:0 0 4px}.blk .amt{font-size:30px;font-weight:700;margin-bottom:10px}
+.blk.ing .amt,.blk.saldo .amt.pos{color:#2e7d33}.blk.egr .amt,.blk.saldo .amt.neg{color:#b00020}
+.barrow{margin:10px 0}.bartop{display:flex;justify-content:space-between;gap:8px;font-size:17px}.bar{height:14px;background:#eceff3;border-radius:7px;overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;border-radius:7px}.blk.ing .bar i{background:#2e7d33}.blk.egr .bar i{background:#b00020}.bar.other i{background:#9aa0a6!important}
 .foot{text-align:center;margin-top:26px}.linkbtn{background:none;border:0;color:#1f3764;text-decoration:underline;font-size:16px}
 button{font-family:inherit;cursor:pointer}
 </style>
