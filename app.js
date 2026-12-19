@@ -26,15 +26,16 @@
     cleanLists(S.lists);
 
     // --- enlace de instalación: #k=CLAVE&u=URL ---
-    var h = (o.hash || '').replace(/^#/, '');
-    if (h) {
-      var p = new URLSearchParams(h);
-      if (p.get('k') && p.get('u')) {
-        S.cfg = { key: p.get('k'), url: p.get('u') }; save('mam.cfg', S.cfg);
-        store.removeItem('mam.pin'); S.pin = null;
-        if (o.clearHash) o.clearHash();
-      }
+    // acepta el enlace completo (https://…/#k=…&u=…) o solo la parte desde "#"; devuelve true si lo instaló
+    function installFrom(text) {
+      var t = String(text || '').trim(), i = t.indexOf('#'), h = i >= 0 ? t.slice(i + 1) : t.replace(/^#/, '');
+      if (!h) return false;
+      var p = new URLSearchParams(h), k = p.get('k'), u = p.get('u');
+      if (!k || !u || !/^https?:\/\/\S+$/.test(u)) return false;
+      S.cfg = { key: k, url: u }; save('mam.cfg', S.cfg);
+      store.removeItem('mam.pin'); S.pin = null; return true;
     }
+    if (installFrom(o.hash) && o.clearHash) o.clearHash();
 
     function today() { var d = new Date(now()); return { year: d.getFullYear(), month: d.getMonth() + 1 }; }
     function freshForm(keep) {
@@ -232,7 +233,9 @@
     // --- vistas ---
     var TITLES = { unlock: 'Ingresá tu PIN', enter: 'Ingresá tu PIN', create1: 'Elegí un PIN de 4 números', create2: 'Repetí el PIN', change1: 'Elegí el PIN nuevo', change2: 'Repetí el PIN nuevo' };
     function viewPin() {
-      if (!S.cfg) return '<div class="card"><h1>Cuentas de mamá</h1><p>Esta app todavía no está instalada en este aparato. Abrí el enlace de instalación que te pasó Ale.</p></div>';
+      if (!S.cfg) return '<div class="card" data-k="install"><h1>Cuentas de mamá</h1><p>Esta app todavía no está instalada en este aparato. Pegá acá el enlace de instalación que te pasó Ale.</p>' +
+        '<input data-k="link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Pegá el enlace acá">' +
+        (S.msg ? '<p class="err" data-k="install-msg">' + esc(S.msg) + '</p>' : '') + '<button class="btn primary" data-act="install-link" data-k="install-link">Instalar</button></div>';
       if (S.mode === 'checking') return '<div class="card"><h1>Cuentas de mamá</h1><p data-k="pin-msg">Conectando…</p></div>';
       if (S.mode === 'offline') return '<div class="card"><h1>Cuentas de mamá</h1><p class="err" data-k="pin-msg">' + esc(S.msg) + '</p>' + (S.detail ? '<p><small data-k="pin-detail">Detalle: ' + esc(S.detail) + '</small></p>' : '') + '<button class="btn" data-act="retry">Reintentar</button></div>';
       var dots = ''; for (var i = 0; i < 4; i++) dots += '<span class="dot' + (i < S.keypad.length ? ' on' : '') + '"></span>';
@@ -337,6 +340,11 @@
       else if (a === 'prev-month') shiftMonth(-1);
       else if (a === 'next-month') shiftMonth(1);
       else if (a === 'cur-month') currentMonth();
+      else if (a === 'install-link') {
+        var el = root.querySelector('[data-k="link"]');
+        if (installFrom(el && el.value)) { S.msg = ''; S.mode = null; render(); checkStatus(); }
+        else { S.msg = 'Ese enlace no sirve. Copialo completo, desde "https" hasta el final.'; render(); }
+      }
       else if (a === 'back') back();
       else if (a === 'sync') doSync();
       else if (a === 'retry') checkStatus();
