@@ -2,7 +2,7 @@
 (function (g) {
   'use strict';
   var C = g.MamCore;
-  var LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 20000;
+  var LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
@@ -39,12 +39,19 @@
     S.mode = S.pin ? 'unlock' : 'checking'; // unlock | enter | create1/2 | change1/2 | checking | offline
 
     // --- red ---
+    function apiErr(kind, detail) { var e = new Error(kind); e.kind = kind; e.detail = detail; return e; }
+    function netMsg(e) { S.detail = (e && e.detail) || ''; return e && e.kind === 'respuesta' ? 'El servidor respondió algo inesperado.' : 'Necesito internet para la primera vez.'; }
     function api(action, extra) {
       var body = Object.assign({ key: S.cfg.key, pin: S.sessionPin, action: action }, extra || {});
       var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       var to = ctl ? setTimeout(function () { ctl.abort(); }, TIMEOUT_MS) : null;
       return doFetch(S.cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', signal: ctl && ctl.signal })
-        .then(function (r) { return r.json(); })
+        .then(function (r) {
+          return r.json().then(function (x) { return x; }, function () { throw apiErr('respuesta', 'el servidor no devolvió datos válidos (HTTP ' + r.status + ')'); });
+        }, function (e) {
+          if (e && e.name === 'AbortError') throw apiErr('timeout', 'tiempo de espera agotado');
+          throw apiErr('red', 'no se pudo conectar (' + ((e && e.message) || 'error') + ')');
+        })
         .then(function (x) { if (to) clearTimeout(to); return x; }, function (e) { if (to) clearTimeout(to); throw e; });
     }
 
@@ -74,12 +81,12 @@
     async function storePin(pin) { var salt = C.newId(); S.pin = { salt: salt, hash: await C.hashPin(pin, salt) }; save('mam.pin', S.pin); }
     async function checkStatus() {
       if (!S.cfg || S.pin) return;
-      S.mode = 'checking'; S.msg = ''; render();
+      S.mode = 'checking'; S.msg = ''; S.detail = ''; render();
       try {
         var r = await api('status');
         if (r && r.ok) S.mode = r.hasPin ? 'enter' : 'create1';
         else { S.mode = 'offline'; S.msg = r && r.error === 'locked' ? 'Demasiados intentos. Probá más tarde.' : 'La clave de instalación no es válida. Pedí un enlace nuevo.'; }
-      } catch (e) { S.mode = 'offline'; S.msg = 'Necesito internet para la primera vez.'; }
+      } catch (e) { S.mode = 'offline'; S.msg = netMsg(e); }
       render();
     }
     function touch() { S.lastActive = now(); }
@@ -116,7 +123,7 @@
           S.sessionPin = null;
           if (r && r.error === 'no_pin') { S.keypad = ''; await checkStatus(); return; }
           S.msg = r && r.error === 'locked' ? 'Demasiados intentos. Probá más tarde.' : 'PIN incorrecto.';
-        } catch (e) { S.sessionPin = null; S.msg = 'Necesito internet para la primera vez.'; }
+        } catch (e) { S.sessionPin = null; S.msg = netMsg(e); }
         S.keypad = ''; render(); return;
       }
       if (now() < S.failUntil) { S.msg = 'Esperá un minuto.'; S.keypad = ''; render(); return; }
@@ -161,7 +168,7 @@
     function viewPin() {
       if (!S.cfg) return '<div class="card"><h1>Cuentas de mamá</h1><p>Esta app todavía no está instalada en este aparato. Abrí el enlace de instalación que te pasó Ale.</p></div>';
       if (S.mode === 'checking') return '<div class="card"><h1>Cuentas de mamá</h1><p data-k="pin-msg">Conectando…</p></div>';
-      if (S.mode === 'offline') return '<div class="card"><h1>Cuentas de mamá</h1><p class="err" data-k="pin-msg">' + esc(S.msg) + '</p><button class="btn" data-act="retry">Reintentar</button></div>';
+      if (S.mode === 'offline') return '<div class="card"><h1>Cuentas de mamá</h1><p class="err" data-k="pin-msg">' + esc(S.msg) + '</p>' + (S.detail ? '<p><small data-k="pin-detail">Detalle: ' + esc(S.detail) + '</small></p>' : '') + '<button class="btn" data-act="retry">Reintentar</button></div>';
       var dots = ''; for (var i = 0; i < 4; i++) dots += '<span class="dot' + (i < S.keypad.length ? ' on' : '') + '"></span>';
       var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(function (k) {
         return k === '' ? '<span></span>' : '<button class="key" data-act="key" data-v="' + k + '">' + k + '</button>';
