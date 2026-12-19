@@ -32,6 +32,10 @@ input.big{font-size:30px;font-weight:600}.row{display:flex;gap:8px}
 .card{background:#fff;border-radius:18px;padding:22px;margin-top:40px;text-align:center}.pin .dots{display:flex;justify-content:center;gap:16px;margin:20px 0}
 .dot{width:20px;height:20px;border-radius:50%;border:2px solid #1f3764}.dot.on{background:#1f3764}
 .keys{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;max-width:300px;margin:0 auto}.key{font-size:28px;padding:18px 0;border:0;border-radius:16px;background:#e9ecf2}
+.h2row{display:flex;align-items:center;justify-content:space-between;margin-top:20px}.h2row h2{margin:0}.muted{color:#777;font-size:16px}
+.refresh{width:46px;height:46px;border:0;border-radius:50%;background:#e3e6ec;font-size:26px;line-height:1;color:#1f3764}.refresh:disabled{opacity:.7}
+.refresh.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.refresh.spin{animation:none;opacity:.5}}
 .foot{text-align:center;margin-top:26px}.linkbtn{background:none;border:0;color:#1f3764;text-decoration:underline;font-size:16px}
 button{font-family:inherit;cursor:pointer}
 </style>

@@ -101,6 +101,21 @@
 
   function pendingCount(state) { return state.queue.length; }
 
+  /** Une la lista del servidor con lo local: lo pendiente o con error se conserva; lo enviado pasa a ser exactamente lo que hay en el Sheet. */
+  function mergeRecent(state, list) {
+    var keep = state.recent.filter(function (r) { return r.status !== 'sent'; }), keepIds = {}, serverIds = {}, removed = 0, added = 0;
+    keep.forEach(function (r) { keepIds[r.id] = 1; });
+    list.forEach(function (x) { serverIds[x.id] = 1; });
+    state.recent.forEach(function (r) { if (r.status === 'sent' && !serverIds[r.id]) removed++; });
+    var localSent = {}; state.recent.forEach(function (r) { if (r.status === 'sent') localSent[r.id] = 1; });
+    var sent = list.filter(function (x) { return !keepIds[x.id]; }).map(function (x) {
+      if (!localSent[x.id]) added++;
+      return { id: x.id, mov: x.mov, fila: x.fila, status: 'sent', err: null };
+    });
+    state.recent = keep.concat(sent.slice(0, Math.max(MAX_RECENT - keep.length, 0)));
+    return { removed: removed, added: added };
+  }
+
   /** Historial de detalles por categoría para sugerencias. */
   function addHistory(hist, categoria, detalle) {
     detalle = String(detalle || '').trim();
@@ -127,7 +142,7 @@
 
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
-    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount,
+    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent,
     addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

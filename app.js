@@ -55,21 +55,40 @@
         .then(function (x) { if (to) clearTimeout(to); return x; }, function (e) { if (to) clearTimeout(to); throw e; });
     }
 
+    function applyStop(code, retryMs) {
+      if (code === 'auth') { S.syncMsg = 'El PIN cambió. Volvé a ingresarlo.'; forgetPin('enter'); }
+      else if (code === 'no_pin') { S.syncMsg = ''; forgetPin('checking'); checkStatus(); }
+      else if (code === 'locked') S.syncMsg = 'Demasiados intentos. Probá en ' + Math.ceil((retryMs || 0) / 60000) + ' min.';
+      else if (code === 'busy') S.syncMsg = 'Ocupado, reintento en un momento.';
+      else if (code === 'offline') S.syncMsg = 'Sin conexión: se enviará después.';
+      else S.syncMsg = 'No se pudo completar. Probá de nuevo.';
+    }
     async function doSync() {
       if (S.syncing || !S.cfg || S.locked || !S.sessionPin) return;
       S.syncing = true; render();
       try {
         var res = await C.sync(S.state, function (op) { return api(op.type, { id: op.id, fila: op.fila, mov: op.mov }); });
         S.syncMsg = '';
-        if (res.stopped === 'auth') { S.syncMsg = 'El PIN cambió. Volvé a ingresarlo.'; forgetPin('enter'); }
-        else if (res.stopped === 'no_pin') { S.syncMsg = ''; forgetPin('checking'); checkStatus(); }
-        else if (res.stopped === 'locked') S.syncMsg = 'Demasiados intentos. Probá en ' + Math.ceil((res.retryMs || 0) / 60000) + ' min.';
-        else if (res.stopped === 'busy') S.syncMsg = 'Ocupado, reintento en un momento.';
-        else if (res.stopped === 'offline') S.syncMsg = 'Sin conexión: se enviará después.';
+        if (res.stopped) applyStop(res.stopped, res.retryMs);
         else if (res.failed) S.syncMsg = res.failed + ' movimiento(s) no se aceptaron. Revisalos abajo.';
         saveState();
         if (!res.stopped) refreshLists();
       } finally { S.syncing = false; render(); }
+    }
+    function flash(msg) { S.toast = msg; render(); setTimeout(function () { S.toast = ''; render(); }, 2500); }
+    /** Botón ↻: envía lo pendiente y reemplaza la lista de enviados por lo que hay hoy en el Sheet. */
+    async function refreshRecent() {
+      if (S.refreshing || S.locked || !S.sessionPin || !S.cfg) return;
+      S.refreshing = true; S.syncMsg = ''; render();
+      try {
+        await doSync();
+        if (S.locked || !S.sessionPin) return;
+        if (C.pendingCount(S.state) && S.syncMsg) return; // no se pudo enviar lo pendiente: no se toca la lista
+        var r = await api('recent');
+        if (r && r.ok) { C.mergeRecent(S.state, r.list); saveState(); flash('Lista actualizada ✓'); }
+        else applyStop(r && r.error, r && r.retryMs);
+      } catch (e) { S.syncMsg = 'Sin conexión: no se pudo actualizar.'; }
+      finally { S.refreshing = false; render(); }
     }
     async function refreshLists() {
       try { var r = await api('lists'); if (r && r.ok && r.lists && r.lists.Egreso.length) { S.lists = r.lists; save('mam.lists', S.lists); render(); } } catch (e) { /* sin red */ }
@@ -202,7 +221,8 @@
         '<h2>Mes</h2><div class="row"><select data-k="month">' + C.MESES.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (i + 1 === f.month ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select>' +
         '<select data-k="year">' + years.map(function (y) { return '<option' + (y === f.year ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
         errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : 'Guardar') + '</button>' +
-        (recent ? '<h2>Últimos movimientos</h2><ul class="recent" data-k="recent">' + recent + '</ul>' : '') +
+        '<div class="h2row"><h2>Últimos movimientos</h2><button class="refresh' + (S.refreshing ? ' spin' : '') + '" data-act="refresh" data-k="refresh" aria-label="Actualizar la lista" title="Actualizar"' + (S.refreshing ? ' disabled' : '') + '>↻</button></div>' +
+        (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
         '<p class="foot"><button class="linkbtn" data-act="change-pin" data-k="change-pin">Cambiar PIN</button></p>' +
         '<div class="toast' + (S.toast ? ' show' : '') + '" data-k="toast">' + esc(S.toast) + '</div>';
     }
@@ -229,6 +249,7 @@
       else if (a === 'cancel-edit') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); render(); }
       else if (a === 'sync') doSync();
       else if (a === 'retry') checkStatus();
+      else if (a === 'refresh') refreshRecent();
       else if (a === 'change-pin') { S.changing = true; S.mode = 'change1'; S.keypad = ''; S.msg = ''; S.newPin = null; render(); }
       else if (a === 'cancel-pin') { S.changing = false; S.mode = 'unlock'; S.keypad = ''; S.msg = ''; S.newPin = null; render(); }
     });
@@ -249,7 +270,7 @@
     }
     render();
     if (S.cfg && !S.pin) checkStatus();
-    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered };
+    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered, refreshRecent: refreshRecent };
   }
   g.MamApp = { start: start };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
