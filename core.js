@@ -207,7 +207,8 @@
   function listView(items, flt) {
     flt = flt || {};
     var list = items.filter(function (i) { return (!flt.tipo || flt.tipo === 'all' || i.concepto === flt.tipo) && (!flt.cats || flt.cats.indexOf(i.categoria) >= 0); });
-    if (flt.cats) list = list.slice().sort(function (a, b) { return b.total - a.total; });
+    // de mayor a menor monto; a igual monto se conserva el orden recibido (el más reciente primero)
+    list = list.map(function (it, k) { return { it: it, k: k }; }).sort(function (a, b) { return b.it.total - a.it.total || a.k - b.k; }).map(function (x) { return x.it; });
     var ing = 0, egr = 0;
     list.forEach(function (i) { if (i.concepto === 'Ingreso') ing += i.total; else if (i.concepto === 'Egreso') egr += i.total; });
     return { items: list, count: list.length, ingreso: round2(ing), egreso: round2(egr) };
