@@ -157,24 +157,68 @@
     topN = topN || 3;
     var pos = (block.cats || []).filter(function (c) { return c.total > 0; }).sort(function (a, b) { return b.total - a.total; });
     var items = pos.slice(0, topN).map(function (c) { return { name: c.categoria, amount: c.total, other: false }; }), rest = pos.slice(topN);
-    if (rest.length) items.push({ name: 'Otras', amount: round2(sumOf(rest.map(function (c) { return c.total; }))), other: true });
+    if (rest.length) items.push({ name: 'Otras', amount: round2(sumOf(rest.map(function (c) { return c.total; }))), other: true, members: rest.map(function (c) { return c.categoria; }) });
     var denom = sumOf(items.map(function (i) { return i.amount; })), pcts = percents(items.map(function (i) { return i.amount; }));
     items.forEach(function (it, i) { it.pct = pcts[i]; it.width = denom ? Math.round(it.amount * 1000 / denom) / 10 : 0; });
     return { total: round2(block.total || 0), items: items };
   }
 
-  /** Suma al balance del servidor lo que está pendiente de enviar (solo altas del mismo mes). */
-  function applyPending(bal, state, year, month) {
-    var b = JSON.parse(JSON.stringify(bal));
-    state.queue.forEach(function (op) {
-      var m = op.mov; if (op.type !== 'add' || !m || m.year !== year || m.month !== month) return;
-      var blk = m.concepto === 'Ingreso' ? b.ingreso : b.egreso, c = null;
-      blk.total = round2(blk.total + m.total);
-      for (var i = 0; i < blk.cats.length; i++) if (blk.cats[i].categoria === m.categoria) c = blk.cats[i];
-      if (c) c.total = round2(c.total + m.total); else blk.cats.push({ categoria: m.categoria, total: m.total });
+  /** Las filas de un mes que mandó el servidor + lo que está pendiente de enviar (altas y correcciones, incluso las que traen un movimiento a este mes
+   *  o lo sacan de él). Devuelve los movimientos (más recientes arriba) y los totales por concepto y categoría, calculados con ellos. */
+  function monthView(rows, state, y, m) {
+    var upd = {}, seen = {}, items = [], local = [];
+    state.queue.forEach(function (op) { if (op.type === 'update') upd[op.id] = op; });
+    function stat(id) { var it = find(state.recent, id); return it && it.status === 'error' ? { status: 'error', err: it.err || '' } : { status: 'pending', err: '' }; }
+    function mk(id, fila, mv, st) { return { id: id || null, fila: fila == null ? null : fila, year: y, month: m, concepto: mv.concepto, categoria: mv.categoria || 'Sin categoría', detalle: mv.detalle || '', total: mv.total, pago: mv.pago || '', status: st.status, err: st.err, editable: !!id }; }
+    (rows || []).slice().reverse().forEach(function (r) {
+      var op = r.id ? upd[r.id] : null;
+      if (op) { seen[r.id] = 1; if (op.mov.year === y && op.mov.month === m) items.push(mk(r.id, r.f, op.mov, stat(r.id))); return; }
+      if (r.id) seen[r.id] = 1;
+      items.push(mk(r.id, r.f, { concepto: r.c, categoria: r.k, detalle: r.d, total: r.t, pago: r.p }, { status: 'sent', err: '' }));
     });
-    return b;
+    state.queue.forEach(function (op) {
+      var mv = op.mov; if (!mv || mv.year !== y || mv.month !== m || seen[op.id]) return;
+      seen[op.id] = 1; local.push(mk(op.id, op.fila, mv, stat(op.id)));
+    });
+    items = local.reverse().concat(items);
+    var acc = { Ingreso: { total: 0, cats: {} }, Egreso: { total: 0, cats: {} } };
+    items.forEach(function (i) { var b = acc[i.concepto]; if (!b) return; b.total += i.total; b.cats[i.categoria] = (b.cats[i.categoria] || 0) + i.total; });
+    function out(b) {
+      var cats = Object.keys(b.cats).map(function (k) { return { categoria: k, total: round2(b.cats[k]) }; });
+      cats.sort(function (a, z) { return z.total - a.total || (a.categoria < z.categoria ? -1 : 1); });
+      return { total: round2(b.total), cats: cats };
+    }
+    return { items: items, ingreso: out(acc.Ingreso), egreso: out(acc.Egreso) };
   }
+
+  /** Filtra por tipo ('Ingreso' | 'Egreso') y/o categorías; con categorías, ordena de mayor a menor monto. Devuelve cantidad y totales de lo mostrado. */
+  function listView(items, flt) {
+    flt = flt || {};
+    var list = items.filter(function (i) { return (!flt.tipo || flt.tipo === 'all' || i.concepto === flt.tipo) && (!flt.cats || flt.cats.indexOf(i.categoria) >= 0); });
+    if (flt.cats) list = list.slice().sort(function (a, b) { return b.total - a.total; });
+    var ing = 0, egr = 0;
+    list.forEach(function (i) { if (i.concepto === 'Ingreso') ing += i.total; else if (i.concepto === 'Egreso') egr += i.total; });
+    return { items: list, count: list.length, ingreso: round2(ing), egreso: round2(egr) };
+  }
+
+  /** Cuando el servidor confirma un alta o una corrección, la deja también en las filas guardadas (así no desaparece ni vuelve al valor viejo hasta la próxima consulta). */
+  function patchMonths(bals, op, fila) {
+    var mv = op.mov; if (!mv) return;
+    var key = mv.year + '-' + mv.month, row = { f: fila != null ? fila : (op.fila == null ? null : op.fila), c: mv.concepto, k: mv.categoria || 'Sin categoría', d: mv.detalle || '', t: mv.total, p: mv.pago || '', id: op.id };
+    Object.keys(bals).forEach(function (k) {
+      var rows = bals[k] && bals[k].rows; if (!rows) return;
+      var i = -1; for (var x = 0; x < rows.length; x++) if (rows[x].id === op.id) { i = x; break; }
+      if (k === key) { if (i >= 0) rows[i] = row; else rows.push(row); } else if (i >= 0) rows.splice(i, 1);
+    });
+  }
+
+  /** Para corregir un movimiento que el servidor tiene pero que no está en la lista local: lo suma a "recientes" como ya enviado. */
+  function adoptRow(state, id, fila, mov) {
+    if (find(state.recent, id)) return;
+    state.recent.unshift({ id: id, mov: mov, fila: fila, status: 'sent', err: null });
+    trimRecent(state);
+  }
+
   function saldoOf(bal) { return round2(bal.ingreso.total - bal.egreso.total); }
 
   function shouldLock(lastActive, now, limitMs) { return now - lastActive >= limitMs; }
@@ -183,7 +227,7 @@
 
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
-    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, buildBlock: buildBlock, applyPending: applyPending, saldoOf: saldoOf,
+    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, buildBlock: buildBlock, monthView: monthView, listView: listView, patchMonths: patchMonths, adoptRow: adoptRow, saldoOf: saldoOf,
     addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
