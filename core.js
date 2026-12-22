@@ -192,6 +192,18 @@
   }
 
   /** Filtra por tipo ('Ingreso' | 'Egreso') y/o categorías; con categorías, ordena de mayor a menor monto. Devuelve cantidad y totales de lo mostrado. */
+  // agrupa por categoría: grupos de mayor a menor subtotal; dentro de cada uno, de mayor a menor monto
+  function groupByCat(items) {
+    var by = {}, order = [];
+    items.forEach(function (i) {
+      var k = i.categoria || 'Sin categoría';
+      if (!by[k]) { by[k] = { categoria: k, concepto: i.concepto, total: 0, count: 0, items: [] }; order.push(k); }
+      var gp = by[k]; gp.total += i.total; gp.count++; gp.items.push(i);
+    });
+    var gs = order.map(function (k) { var gp = by[k]; gp.total = round2(gp.total); gp.items = gp.items.slice().sort(function (a, b) { return b.total - a.total; }); return gp; });
+    gs.sort(function (a, b) { return b.total - a.total || (a.categoria < b.categoria ? -1 : 1); });
+    return gs;
+  }
   function listView(items, flt) {
     flt = flt || {};
     var list = items.filter(function (i) { return (!flt.tipo || flt.tipo === 'all' || i.concepto === flt.tipo) && (!flt.cats || flt.cats.indexOf(i.categoria) >= 0); });
@@ -227,7 +239,7 @@
 
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
-    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, buildBlock: buildBlock, monthView: monthView, listView: listView, patchMonths: patchMonths, adoptRow: adoptRow, saldoOf: saldoOf,
+    enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, groupByCat: groupByCat, buildBlock: buildBlock, monthView: monthView, listView: listView, patchMonths: patchMonths, adoptRow: adoptRow, saldoOf: saldoOf,
     addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

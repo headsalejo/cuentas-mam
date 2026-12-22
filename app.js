@@ -243,7 +243,7 @@
       S.state.recent = S.state.recent.slice(); S.hist = C.addHistory(S.hist, mov.categoria, mov.detalle); save('mam.hist', S.hist);
       S.lastPago = mov.pago; store.setItem('mam.lastpago', S.lastPago);
       saveState();
-      S.toast = f.editId ? 'Corregido ✓' : 'Guardado ✓';
+      S.toast = (mov.concepto === 'Egreso' ? 'Gasto' : 'Ingreso') + (f.editId ? ' corregido: ' : ' guardado: ') + fmt(mov.total) + ' ✓';
       S.form = freshForm({ concepto: mov.concepto, pago: mov.pago, year: mov.year, month: mov.month });
       touch(); back(); doSync();
       setTimeout(function () { S.toast = ''; render(); }, 2500);
@@ -286,7 +286,7 @@
     }
     function liHtml(mv, status, err, id, editable) {
       var st = status === 'sent' ? '✓' : status === 'error' ? '⚠ ' + esc(err) : '⏳ pendiente';
-      return '<li class="' + status + '"><div><b>' + fmt(mv.total) + '</b> · ' + esc(mv.categoria) + (mv.detalle ? ' · ' + esc(mv.detalle) : '') +
+      return '<li class="' + status + ' ' + (mv.concepto === 'Egreso' ? 'egr' : 'ing') + '"><div><b>' + (mv.concepto === 'Egreso' ? '− ' : '+ ') + fmt(mv.total) + '</b> · ' + esc(mv.categoria) + (mv.detalle ? ' · ' + esc(mv.detalle) : '') +
         '<br><small>' + (mv.concepto === 'Egreso' ? 'Gasto' : 'Ingreso') + ' · ' + esc(C.monthLabel(mv.year, mv.month)) + ' · ' + esc(mv.pago) + ' · ' + st + '</small></div>' +
         (editable ? '<button class="btn small" data-act="edit" data-v="' + esc(id) + '">Corregir</button>' : '') + '</li>';
     }
@@ -333,15 +333,25 @@
       return '<div data-k="cuentas"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar las cuentas') + '</div>' +
         monthNav(cm, t) + '<h1 class="ttl" data-k="ttl">Cuentas de ' + name + '</h1>' + body + foot + toast() + '</div>';
     }
+    function movsList(lv, grouped, lim) {
+      var one = function (i) { return liHtml(i, i.status, i.err, i.id, i.editable); };
+      if (!grouped) return '<ul class="recent" data-k="movs-list">' + lv.items.slice(0, lim).map(one).join('') + '</ul>';
+      var left = lim;
+      return '<div data-k="movs-list">' + C.groupByCat(lv.items).map(function (gp) {
+        if (left <= 0) return '';
+        var part = gp.items.slice(0, left); left -= part.length;
+        return '<h3 class="grp ' + (gp.concepto === 'Ingreso' ? 'ing' : 'egr') + '" data-k="grp">' + esc(gp.categoria) + '</h3><p class="grpsub">' + gp.count + (gp.count === 1 ? ' movimiento' : ' movimientos') + ' · ' + fmt(gp.total) + '</p><ul class="recent">' + part.map(one).join('') + '</ul>';
+      }).join('') + '</div>';
+    }
     function viewMovs() {
       var t = today(), cm = S.cm || t, name = mname(cm.year, cm.month), ent = S.bals[ymKey(cm.year, cm.month)], mf = S.mf, body, foot = '';
       var bar = mf ? '<p class="filt" data-k="filtro">Solo: <b>' + esc(mf.label) + '</b> <button class="linkbtn" data-act="mf-clear" data-k="mf-clear">Ver todos</button></p>' :
-        '<div class="seg" data-k="tipos">' + [['all', 'Todos'], ['Egreso', 'Gastos'], ['Ingreso', 'Ingresos']].map(function (x) { return '<button class="' + (S.mtipo === x[0] ? 'sel' : '') + '" data-act="mtipo" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
+        '<div class="seg" data-k="tipos">' + [['all', 'Todos'], ['Egreso', 'Gastos'], ['Ingreso', 'Ingresos']].map(function (x) { return '<button class="' + (S.mtipo === x[0] ? 'sel' + (x[0] === 'Egreso' ? ' egr' : x[0] === 'Ingreso' ? ' ing' : '') : '') + '" data-act="mtipo" data-v="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>';
       if (ent) {
         var v = C.monthView(ent.rows, S.state, cm.year, cm.month), kind = mf ? mf.concepto : S.mtipo, lv = C.listView(v.items, mf ? { tipo: mf.concepto, cats: mf.cats } : { tipo: S.mtipo });
         var tot = kind === 'Ingreso' ? 'Total ' + fmt(lv.ingreso) : kind === 'Egreso' ? 'Total ' + fmt(lv.egreso) : 'Ingresos ' + fmt(lv.ingreso) + ' · Gastos ' + fmt(lv.egreso);
         body = '<p class="sumline" data-k="movs-sum">' + lv.count + (lv.count === 1 ? ' movimiento' : ' movimientos') + (lv.count ? ' · ' + tot : '') + '</p>' +
-          (lv.count ? '<ul class="recent" data-k="movs-list">' + lv.items.slice(0, S.mlim).map(function (i) { return liHtml(i, i.status, i.err, i.id, i.editable); }).join('') + '</ul>' +
+          (lv.count ? movsList(lv, mf && (!mf.cats || mf.cats.length > 1), S.mlim) +
             (lv.count > S.mlim ? '<button class="btn" data-act="mmore" data-k="mmore">Mostrar más (' + (lv.count - S.mlim) + ')</button>' : '') :
             '<p class="muted" data-k="movs-empty">Sin movimientos' + (mf ? ' de esta categoría' : '') + ' en ' + esc(name) + '.</p>');
         foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
@@ -371,13 +381,13 @@
       var errs = f.errors.length ? '<div class="err" data-k="errors">' + f.errors.map(esc).join('<br>') + '</div>' : '';
       return '<div data-k="form"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button></div><h1 class="ttl">' + (f.editId ? 'Corregir' : 'Anotar') + '</h1>' +
         (f.editId ? '<div class="banner">Estás corrigiendo un movimiento <button class="btn small" data-act="cancel-edit">Cancelar</button></div>' : '') +
-        '<div class="seg"><button class="' + (f.concepto === 'Egreso' ? 'sel' : '') + '" data-act="concepto" data-v="Egreso">Gasto</button><button class="' + (f.concepto === 'Ingreso' ? 'sel' : '') + '" data-act="concepto" data-v="Ingreso">Ingreso</button></div>' +
+        '<div class="seg" data-k="concepto"><button class="' + (f.concepto === 'Egreso' ? 'sel egr' : '') + '" data-act="concepto" data-v="Egreso">Gasto</button><button class="' + (f.concepto === 'Ingreso' ? 'sel ing' : '') + '" data-act="concepto" data-v="Ingreso">Ingreso</button></div>' +
         '<h2>Categoría</h2><div class="chips" data-k="cats">' + chips(cats, f.categoria, 'cat') + '</div>' +
         '<h2>Monto</h2><input data-k="total" class="big" inputmode="decimal" autocomplete="off" placeholder="$ 0" value="' + esc(f.total) + '">' +
         '<h2>Detalle <small>(opcional)</small></h2><input data-k="detalle" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Ej: super" value="' + esc(f.detalle) + '"><div class="chips sugs" data-k="sugs">' + sugHtml(f) + '</div>' +
         '<h2>Pago</h2><div class="chips" data-k="pagos">' + chips(S.lists.pagos, f.pago, 'pago') + '</div>' +
         '<h2>Mes</h2>' + monthPicker(f, t) +
-        errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : 'Guardar') + '</button>' + toast() + '</div>';
+        errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : f.concepto === 'Ingreso' ? 'Guardar ingreso' : 'Guardar gasto') + '</button>' + toast() + '</div>';
     }
     function viewMain() { return S.view === 'form' ? viewForm() : S.view === 'cuentas' ? viewCuentas() : S.view === 'movs' ? viewMovs() : viewHome(); }
     function render() {
