@@ -125,9 +125,14 @@
     hist[categoria] = arr.slice(0, MAX_HIST);
     return hist;
   }
-  function suggestions(hist, categoria, prefix) {
-    var p = String(prefix || '').toLowerCase();
-    return (hist[categoria] || []).filter(function (d) { return !p || d.toLowerCase().indexOf(p) === 0; }).slice(0, 8);
+  /** Detalles usados antes en esa categoría que contienen lo escrito (los que empiezan igual, primero). Sin el idéntico a lo escrito. */
+  function suggestions(hist, categoria, text) {
+    var t = String(text || '').trim().toLowerCase(), all = hist[categoria] || [], starts = [], has = [];
+    all.forEach(function (d) {
+      var l = d.toLowerCase(); if (l === t) return;
+      if (!t || l.indexOf(t) === 0) starts.push(d); else if (l.indexOf(t) > 0) has.push(d);
+    });
+    return starts.concat(has).slice(0, 6);
   }
 
   async function hashPin(pin, salt) {

@@ -298,6 +298,10 @@
     }
     // selector propio de mes y año (botones): las listas nativas no abren en el ícono de iOS 15
     function cap(x) { return x.charAt(0).toUpperCase() + x.slice(1); }
+    // sugerencias de detalle: botones propios (la lista nativa del navegador mezclaba sus sugerencias con el teclado de iOS)
+    function sugHtml(f) {
+      return C.suggestions(S.hist, f.categoria || '', f.detalle).map(function (d) { return '<button class="chip sugchip" data-act="sug" data-v="' + esc(d) + '">' + esc(d) + '</button>'; }).join('');
+    }
     function monthPicker(f, t) {
       var months = C.MESES.map(function (m, i) {
         var n = i + 1; return '<button class="pick' + (n === f.month ? ' sel' : '') + (n === t.month && f.year === t.year ? ' now' : '') + '" data-act="month" data-v="' + n + '" aria-pressed="' + (n === f.month) + '">' + cap(m.slice(0, 3)) + '</button>';
@@ -310,14 +314,13 @@
     }
     function viewForm() {
       var f = S.form, cats = S.lists[f.concepto] || [], t = today();
-      var sug = C.suggestions(S.hist, f.categoria || '', '').map(function (d) { return '<option value="' + esc(d) + '">'; }).join('');
       var errs = f.errors.length ? '<div class="err" data-k="errors">' + f.errors.map(esc).join('<br>') + '</div>' : '';
       return '<div data-k="form"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button></div><h1 class="ttl">' + (f.editId ? 'Corregir' : 'Anotar') + '</h1>' +
         (f.editId ? '<div class="banner">Estás corrigiendo un movimiento <button class="btn small" data-act="cancel-edit">Cancelar</button></div>' : '') +
         '<div class="seg"><button class="' + (f.concepto === 'Egreso' ? 'sel' : '') + '" data-act="concepto" data-v="Egreso">Gasto</button><button class="' + (f.concepto === 'Ingreso' ? 'sel' : '') + '" data-act="concepto" data-v="Ingreso">Ingreso</button></div>' +
         '<h2>Categoría</h2><div class="chips" data-k="cats">' + chips(cats, f.categoria, 'cat') + '</div>' +
         '<h2>Monto</h2><input data-k="total" class="big" inputmode="decimal" autocomplete="off" placeholder="$ 0" value="' + esc(f.total) + '">' +
-        '<h2>Detalle <small>(opcional)</small></h2><input data-k="detalle" list="sug" maxlength="80" autocomplete="off" placeholder="Ej: super" value="' + esc(f.detalle) + '"><datalist id="sug">' + sug + '</datalist>' +
+        '<h2>Detalle <small>(opcional)</small></h2><input data-k="detalle" maxlength="80" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="Ej: super" value="' + esc(f.detalle) + '"><div class="chips sugs" data-k="sugs">' + sugHtml(f) + '</div>' +
         '<h2>Pago</h2><div class="chips" data-k="pagos">' + chips(S.lists.pagos, f.pago, 'pago') + '</div>' +
         '<h2>Mes</h2>' + monthPicker(f, t) +
         errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : 'Guardar') + '</button>' + toast() + '</div>';
@@ -344,6 +347,7 @@
       else if (a === 'save') save1();
       else if (a === 'edit') edit(v);
       else if (a === 'cancel-edit') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); back(); }
+      else if (a === 'sug') { f.detalle = v; render(); }
       else if (a === 'month') { f.month = Number(v); render(); }
       else if (a === 'go-form') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); go('form'); }
       else if (a === 'open-cuentas') openCuentas();
@@ -365,7 +369,8 @@
     });
     root.addEventListener('input', function (e) {
       touch(); var k = e.target.getAttribute && e.target.getAttribute('data-k');
-      if (k === 'total') S.form.total = e.target.value; else if (k === 'detalle') S.form.detalle = e.target.value;
+      if (k === 'total') S.form.total = e.target.value;
+      else if (k === 'detalle') { S.form.detalle = e.target.value; var sg = root.querySelector('[data-k="sugs"]'); if (sg) sg.innerHTML = sugHtml(S.form); } // solo se redibujan las sugerencias, nunca el campo que se está escribiendo
     });
     root.addEventListener('change', function (e) {
       touch(); var k = e.target.getAttribute && e.target.getAttribute('data-k');
