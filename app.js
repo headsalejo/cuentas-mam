@@ -5,7 +5,7 @@
   var MIN_YEAR = 2015, MAX_MONTHS = 14, LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  var VERSION = '0.9.0'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
+  var VERSION = '0.9.1'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
   function hhmm(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 
@@ -338,12 +338,12 @@
         (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
         '<p class="foot"><button class="linkbtn" data-act="change-pin" data-k="change-pin">Cambiar PIN</button></p><p class="ver" data-k="ver">Versión ' + VERSION + '</p>' + toast() + '</div>';
     }
-    function blockHtml(title, cls, blk, empty, concepto, items, chip) {
+    function blockHtml(title, cls, blk, empty, concepto, items, chip, extra) {
       var n = items.filter(function (i) { return i.concepto === concepto; }).length;
       var rows = blk.items.map(function (it) {
         return '<button class="barrow" data-act="drill" data-c="' + concepto + '" data-v="' + (it.other ? '' : esc(it.name)) + '"' + (it.other ? ' data-o="1"' : '') + '><span class="bartop"><span>' + esc(it.name) + '</span><span>' + fmt(it.amount) + ' · ' + it.pct + '%</span></span><span class="bar' + (it.other ? ' other' : '') + '"><i style="width:' + it.width + '%"></i></span></button>';
       }).join('');
-      return '<section class="blk ' + cls + '" data-k="blk-' + cls + '"><div class="blkhd"><h2>' + title + '</h2>' + (chip || '') + '</div><div class="amt">' + fmt(blk.total) + '</div>' + (rows || '<p class="muted">' + esc(empty) + '</p>') +
+      return '<section class="blk ' + cls + '" data-k="blk-' + cls + '"><div class="blkhd"><h2>' + title + '</h2>' + (chip || '') + '</div><div class="amt">' + fmt(blk.total) + '</div>' + (extra || '') + (rows || '<p class="muted">' + esc(empty) + '</p>') +
         (n ? '<button class="seeall" data-act="drill" data-c="' + concepto + '" data-v="" data-k="all-' + cls + '">Ver ' + (n === 1 ? 'el movimiento' : 'los ' + n + ' movimientos') + ' ›</button>' : '') + '</section>';
     }
     function mname(y, m) { return C.MESES[m - 1] + ' ' + y; }
@@ -363,8 +363,10 @@
       var t = today(), cm = S.cm || t, name = mname(cm.year, cm.month), ent = S.bals[ymKey(cm.year, cm.month)], body, foot = '';
       if (ent) {
         var v = ent.legacy ? { items: [], ingreso: ent.legacy.ingreso, egreso: ent.legacy.egreso } : C.monthView(ent.rows, S.state, cm.year, cm.month), sal = C.saldoOf(v), sign = sal > 0 ? '+ ' : sal < 0 ? '− ' : '', empty = 'Sin movimientos en ' + name + '.';
-        body = blockHtml('Ingresos', 'ing', C.buildBlock(v.ingreso, 3), empty, 'Ingreso', v.items, cmpChip(cm, 'Ingreso')) + blockHtml('Gastos', 'egr', C.buildBlock(v.egreso, 3), empty, 'Egreso', v.items, cmpChip(cm, 'Egreso')) +
-          '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div></section>' +
+        var oi = v.ingreso.cats.filter(function (x) { return x.categoria === 'Otros ingresos'; })[0], otros = oi ? oi.total : 0, propios = v.ingreso.total - otros, sal2 = sal - otros;
+        var ingNote = otros > 0 ? '<p class="cmpfine ingnote" data-k="ing-nota">Propios ' + fmt(propios) + ' + Otros ingresos ' + fmt(otros) + '</p>' : '';
+        body = blockHtml('Ingresos', 'ing', C.buildBlock(v.ingreso, 3), empty, 'Ingreso', v.items, cmpChip(cm, 'Ingreso'), ingNote) + blockHtml('Gastos', 'egr', C.buildBlock(v.egreso, 3), empty, 'Egreso', v.items, cmpChip(cm, 'Egreso')) +
+          '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div>' + (otros > 0 ? '<p class="cmpfine ingnote" data-k="saldo-sin">Sin Otros ingresos: ' + (sal2 > 0 ? '+ ' : sal2 < 0 ? '− ' : '') + fmt(Math.abs(sal2)) + '</p>' : '') + '</section>' +
           (ent.sinMonto > 0 ? '<p class="note" data-k="sin-monto">⚠ ' + (ent.sinMonto === 1 ? '1 movimiento de este mes no tiene un monto válido y no suma' : ent.sinMonto + ' movimientos de este mes no tienen un monto válido y no suman') + ' en los totales.</p>' : '');
         foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
       } else {
@@ -392,6 +394,7 @@
       var md = cmpModel(cm, tipo);
       return '<button class="cmpchip ' + md.st.cls + '" data-act="cmp-card" data-v="' + tipo + '" data-k="chip-' + (tipo === 'Egreso' ? 'egr' : 'ing') + '">' + esc(md.st.txt) + ' ›</button>';
     }
+    function tagHtml(t) { return t ? '<span class="tag ' + t.c + '" data-k="tag">' + esc(t.t) + '</span>' : ''; }
     function cmpShort(n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' M' : Math.round(n / 1000) + ' mil'; }
     /** Tendencia: los 6 meses anteriores (en pesos del mes elegido) y este mes, con la línea de lo habitual. */
     function cmpTrend(md) {
@@ -408,7 +411,7 @@
     function cmpBuckets(md) {
       if (!md.buckets.length) return '';
       return '<div class="cmpsec" data-k="cmp-bk-t">Fijos y variables</div><div data-k="cmp-bk">' + md.buckets.map(function (b) {
-        return '<div class="cmpmv" data-k="bk-' + (b.n === 'Fijos' ? 'fijos' : 'var') + '"><span class="cmpn"><span>' + esc(b.n) + '</span><span>' + money(b.cur) + '</span></span><span class="cmpsub">' + esc(b.sub) + '</span><span class="cmpp">' + esc(b.phrase) + '</span></div>';
+        return '<div class="cmpmv" data-k="bk-' + (b.n === 'Fijos' ? 'fijos' : 'var') + '"><span class="cmpn"><span class="cmpt"><span>' + esc(b.n) + '</span>' + tagHtml(b.tag) + '</span><span>' + money(b.cur) + '</span></span><span class="cmpsub">' + esc(b.sub) + '</span><span class="cmpp">' + esc(b.phrase) + '</span></div>';
       }).join('') + '</div>';
     }
     function cmpChart(md) {
@@ -427,12 +430,12 @@
       if (ent) {
         var md = cmpModel(cm, S.ctab), concepto = g ? 'Egreso' : 'Ingreso';
         var items = md.list.map(function (it) {
-          var inner = '<span class="cmpn"><span>' + esc(it.k) + '</span>' + (it.has ? '<span class="cmpgo">›</span>' : '') + '</span><span class="cmpp">' + esc(it.phrase) + '</span>' + (it.irr ? '<span class="cmpsub" data-k="irr">varía mucho de un mes a otro</span>' : '');
+          var inner = '<span class="cmpn"><span class="cmpt"><span>' + esc(it.k) + '</span>' + tagHtml(it.tag) + '</span>' + (it.has ? '<span class="cmpgo">›</span>' : '') + '</span><span class="cmpp">' + esc(it.phrase) + '</span>' + (it.irr ? '<span class="cmpsub" data-k="irr">varía mucho de un mes a otro</span>' : '');
           return it.has ? '<button class="cmpmv" data-act="cmp-cat" data-c="' + concepto + '" data-v="' + esc(it.k) + '">' + inner + '</button>' : '<div class="cmpmv">' + inner + '</div>';
         }).join('');
-        body = '<div class="cmpbig" data-k="cmp-head">' + esc(md.headPre) + (md.headB ? '<b>' + esc(md.headB) + '</b>' : '') + (md.sub ? '<span class="sub">' + esc(md.sub) + '</span>' : '') + '</div>' + cmpChart(md) + (md.mesNote ? '<p class="cmpfine" data-k="cmp-mesnote">' + esc(md.mesNote) + '</p>' : '') + cmpTrend(md) + cmpBuckets(md) +
+        body = '<div class="cmpbig" data-k="cmp-head">' + esc(md.headPre) + (md.headB ? '<b>' + esc(md.headB) + '</b>' : '') + (md.sub ? '<span class="sub">' + esc(md.sub) + '</span>' : '') + '</div>' + (md.otrosNote ? '<p class="cmpfine" data-k="cmp-otros">' + esc(md.otrosNote) + '</p>' : '') + cmpChart(md) + (md.mesNote ? '<p class="cmpfine" data-k="cmp-mesnote">' + esc(md.mesNote) + '</p>' : '') + cmpTrend(md) + cmpBuckets(md) +
           (md.N ? '<div class="cmpsec" data-k="cmp-list-t">' + esc(md.listTitle) + '</div><div data-k="cmp-list">' + (items || '<div class="cmpnone">' + esc(md.listEmpty) + '</div>') + '</div>' : '') +
-          (md.otrosNote ? '<p class="cmpfine" data-k="cmp-otros">' + esc(md.otrosNote) + '</p>' : '') + '<p class="cmpfine" data-k="cmp-fine">' + md.fine.map(esc).join(' ') + '</p>';
+          '<p class="cmpfine" data-k="cmp-fine">' + md.fine.map(esc).join(' ') + '</p>';
         foot = '<p class="muted" data-k="bal-at">' + (S.cmpErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
       } else body = noCmp(name);
       return '<div data-k="cmp"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar la comparación') + '</div>' +

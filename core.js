@@ -325,7 +325,7 @@
       }
       if (S.cls === 'n' && S.txt === 'Sin comparar') out.sub = '';
     }
-    if (otros > 0) { out.cardExtra = 'Además entraron ' + $(otros) + ' en Otros ingresos.'; out.otrosNote = 'Además entraron ' + $(otros) + ' en Otros ingresos, que no se comparan con lo habitual.'; }
+    if (otros > 0) { out.cardExtra = 'Además entraron ' + $(otros) + ' en Otros ingresos.'; out.otrosNote = 'Compara solo tus ingresos propios (Jubilación y ventas): ' + $(curT) + '. Además entraron ' + $(otros) + ' en Otros ingresos, que no se comparan con lo habitual.'; }
     // gráfico de 3 barras del total
     if (N > 0) {
       out.bars = [{ n: 'Este mes', s: curso ? 'hasta hoy' : '', v: curT, kind: 'cur' }, { n: 'Lo habitual', s: N === 6 ? 'últimos 6 meses' : N + ' meses con datos', v: ref, kind: 'ref' }];
@@ -339,14 +339,14 @@
       out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo habitual.' : 'Nada se movió mucho.';
     }
     if (N === 0) list = [];
-    out.list = list.map(function (c) { var base = g || c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual'; return { k: c.k, has: c.cur > 0, ref: c.ref, irr: c.irr, phrase: base + ' (' + $(c.ref) + ')' }; }); // el valor habitual de esa categoría va entre paréntesis
+    out.list = list.map(function (c) { var base = g || c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual'; return { k: c.k, has: c.cur > 0, ref: c.ref, irr: c.irr, tag: g ? { t: 'Subió', c: 'bad' } : c.d >= 0 ? { t: 'Subió', c: 'good' } : { t: curso ? 'Falta' : 'Bajó', c: 'bad' }, phrase: base + ' (' + $(c.ref) + ')' }; }); // el valor habitual de esa categoría va entre paréntesis
     // gastos del mes en curso: lo llevado hasta hoy se compara con un mes completo
     if (g && curso && N > 0) out.mesNote = 'El mes no terminó: lo que llevas se compara con un mes completo.';
     // fijos y variables (solo gastos); lo habitual de cada grupo sale de sus propios meses, por eso no suma exacto con el total
     out.buckets = [];
     if (g && N > 0) {
       var fj = function (o) { return sumOf(CMP.FIJOS.map(function (c) { return o[c] || 0; })); };
-      var bk = function (n, sub, v, r) { var d = v - r; return { n: n, sub: sub, cur: v, ref: r, phrase: (Math.round(Math.abs(d)) === 0 ? 'Igual que lo habitual' : $(Math.abs(d)) + (d > 0 ? ' más' : ' menos') + ' que lo habitual') + ' (' + $(r) + ')' }; };
+      var bk = function (n, sub, v, r) { var d = v - r; return { n: n, sub: sub, cur: v, ref: r, tag: Math.round(Math.abs(d)) > 0 && Math.abs(d) >= CMP.MAT * r ? (d > 0 ? { t: 'Subió', c: 'bad' } : { t: 'Bajó', c: 'good' }) : null, phrase: (Math.round(Math.abs(d)) === 0 ? 'Igual que lo habitual' : $(Math.abs(d)) + (d > 0 ? ' más' : ' menos') + ' que lo habitual') + ' (' + $(r) + ')' }; };
       var fCur = fj(cur);
       out.buckets = [bk('Fijos', 'Servicios, Celular e Impuestos', fCur, cmpHabit(ms.map(function (k) { return fj(catsOf(k)) * factor(k); }))),
         bk('Variables', 'Todo lo demás', curT - fCur, cmpHabit(ms.map(function (k) { var o = catsOf(k); return (tot(o) - fj(o)) * factor(k); })))];
