@@ -58,10 +58,10 @@
     }
   }
 
-  function enqueueAdd(state, mov, id) {
+  function enqueueAdd(state, mov, id, at) {
     id = id || newId();
     state.queue.push({ type: 'add', id: id, mov: mov });
-    state.recent.unshift({ id: id, mov: mov, fila: null, status: 'pending', err: null });
+    state.recent.unshift({ id: id, mov: mov, fila: null, status: 'pending', err: null, at: at || null });
     trimRecent(state);
     return id;
   }
@@ -232,9 +232,22 @@
     trimRecent(state);
   }
 
+  // ---------- Aviso de repetido al anotar ----------
+  // Solo avisa si hace pocos minutos se anotó lo mismo (mes, tipo, categoría, monto, detalle y pago). Repetir el mismo monto en otro mes, o el mismo gasto fijo del día a día
+  // (cigarrillos, agua) pasadas esas horas, es normal y no avisa. La segunda vez que se toca Guardar, se guarda.
+  var DUP_MS = 10 * 60 * 1000;
+  function sameMov(a, b) {
+    return Number(a.year) === Number(b.year) && Number(a.month) === Number(b.month) && a.concepto === b.concepto && a.categoria === b.categoria && Number(a.total) === Number(b.total) && a.pago === b.pago &&
+      String(a.detalle || '').trim().toLowerCase() === String(b.detalle || '').trim().toLowerCase();
+  }
+  function findRecentDup(state, mov, nowMs) {
+    for (var i = 0; i < state.recent.length; i++) { var it = state.recent[i]; if (it.at && nowMs - it.at >= 0 && nowMs - it.at <= DUP_MS && sameMov(it.mov, mov)) return it; }
+    return null;
+  }
+
   // ---------- "Comparar con lo habitual" ----------
   // Lo habitual = mediana de los 6 meses anteriores (promedio si la mediana da 0), en pesos del mes elegido (inflación INDEC). Reglas: docs/COMPARAR.md.
-  var CMP = { MIN_HIST: 4, EXCL: 0.4, UP1: 1.15, UP2: 1.30, DN1: 0.70, DN2: 0.50, MAT: 0.03, OTROS: 'Otros ingresos', JUB: 'Jubilación' };
+  var CMP = { IRR: 1.5, FIJOS: ['Servicios', 'Celular', 'Impuestos'], MIN_HIST: 4, EXCL: 0.4, UP1: 1.15, UP2: 1.30, DN1: 0.70, DN2: 0.50, MAT: 0.03, OTROS: 'Otros ingresos', JUB: 'Jubilación' };
   function cmpMoney(n) { return '$\u00a0' + Math.round(n).toLocaleString('es-AR'); } // espacio que no se parte: el $ no queda solo al final de una línea
   function cmpMedian(a) { if (!a.length) return 0; var s = a.slice().sort(function (x, y) { return x - y; }), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; }
   function cmpHabit(a) { var md = cmpMedian(a); return md > 0 ? md : (a.length ? sumOf(a) / a.length : 0); }
@@ -281,8 +294,10 @@
     var lyV = tot(catsOf(ly)) > 0 ? tot(catsOf(ly)) * factor(ly) : null;
     var names = {}; Object.keys(cur).forEach(function (c) { names[c] = 1; }); ms.forEach(function (k) { Object.keys(catsOf(k)).forEach(function (c) { names[c] = 1; }); });
     var cats = Object.keys(names).map(function (c) {
-      var r = cmpHabit(ms.map(function (k) { return (catsOf(k)[c] || 0) * factor(k); })), v = cur[c] || 0;
-      return { k: c, cur: v, ref: r, d: v - r };
+      var vals = ms.map(function (k) { return (catsOf(k)[c] || 0) * factor(k); }), r = cmpHabit(vals), v = cur[c] || 0;
+      // categoría irregular: entre su mejor y su peor mes hay más de 1,5 veces lo habitual (con 4 meses o más)
+      var spread = r > 0 && vals.length >= CMP.MIN_HIST ? (Math.max.apply(null, vals) - Math.min.apply(null, vals)) / r : 0;
+      return { k: c, cur: v, ref: r, d: v - r, irr: spread >= CMP.IRR };
     });
     var jubPend = !g && cats.some(function (c) { return c.k === CMP.JUB && c.cur === 0 && c.ref > 0; });
     var st = { N: N, ratio: ref ? curT / ref : null, jubPend: jubPend }, S = cmpState(g, curso, st), diff = curT - ref;
@@ -324,7 +339,24 @@
       out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo habitual.' : 'Nada se movió mucho.';
     }
     if (N === 0) list = [];
-    out.list = list.map(function (c) { var base = g || c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual'; return { k: c.k, has: c.cur > 0, ref: c.ref, phrase: base + ' (' + $(c.ref) + ')' }; }); // el valor habitual de esa categoría va entre paréntesis
+    out.list = list.map(function (c) { var base = g || c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual'; return { k: c.k, has: c.cur > 0, ref: c.ref, irr: c.irr, phrase: base + ' (' + $(c.ref) + ')' }; }); // el valor habitual de esa categoría va entre paréntesis
+    // gastos del mes en curso: lo llevado hasta hoy se compara con un mes completo
+    if (g && curso && N > 0) out.mesNote = 'El mes no terminó: lo que llevas se compara con un mes completo.';
+    // fijos y variables (solo gastos); lo habitual de cada grupo sale de sus propios meses, por eso no suma exacto con el total
+    out.buckets = [];
+    if (g && N > 0) {
+      var fj = function (o) { return sumOf(CMP.FIJOS.map(function (c) { return o[c] || 0; })); };
+      var bk = function (n, sub, v, r) { var d = v - r; return { n: n, sub: sub, cur: v, ref: r, phrase: (Math.round(Math.abs(d)) === 0 ? 'Igual que lo habitual' : $(Math.abs(d)) + (d > 0 ? ' más' : ' menos') + ' que lo habitual') + ' (' + $(r) + ')' }; };
+      var fCur = fj(cur);
+      out.buckets = [bk('Fijos', 'Servicios, Celular e Impuestos', fCur, cmpHabit(ms.map(function (k) { return fj(catsOf(k)) * factor(k); }))),
+        bk('Variables', 'Todo lo demás', curT - fCur, cmpHabit(ms.map(function (k) { var o = catsOf(k); return (tot(o) - fj(o)) * factor(k); })))];
+    }
+    // tendencia: los 6 meses anteriores (en pesos del mes elegido) y este mes
+    out.trend = [];
+    if (N > 0) {
+      out.trend = prev.slice().reverse().map(function (k) { var v = tot(catsOf(k)) * factor(k); return { k: k, n: cmpLabel(k).slice(0, 3), v: v, has: v > 0, excl: excl.indexOf(k) >= 0, cur: false }; })
+        .concat([{ k: key, n: cmpLabel(key).slice(0, 3), v: curT, has: true, excl: false, cur: true }]);
+    }
     // avisos al pie
     if (N > 0 && N < 6) out.fine.push('Basado en ' + N + ' de los 6 meses.' + (N < CMP.MIN_HIST ? ' Con menos de ' + CMP.MIN_HIST + ' meses no se muestran avisos.' : ''));
     excl.forEach(function (k) { out.fine.push('Se dejó afuera ' + cmpLabel(k) + ' de lo habitual: tiene muy pocos datos y parece incompleto.'); });
@@ -346,6 +378,6 @@
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
     enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, groupByCat: groupByCat, buildBlock: buildBlock, monthView: monthView, listView: listView, patchMonths: patchMonths, adoptRow: adoptRow, saldoOf: saldoOf,
-    compareModel: compareModel, CMP: CMP, addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
+    compareModel: compareModel, CMP: CMP, findRecentDup: findRecentDup, DUP_MS: DUP_MS, addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
