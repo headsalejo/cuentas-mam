@@ -21,7 +21,7 @@
     function j(k, d) { try { var v = store.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
     function save(k, v) {
       try { store.setItem(k, JSON.stringify(v)); } catch (e) {
-        if (k !== 'mam.bals') throw e;
+        if (k !== 'mam.bals' && k !== 'mam.cmps') throw e;
         Object.keys(v).sort(function (a, c) { return v[c].at - v[a].at; }).slice(3).forEach(function (x) { delete v[x]; }); // sin lugar: se guardan menos meses
         try { store.setItem(k, JSON.stringify(v)); } catch (e2) { /* sigue sin lugar: se usa lo que hay en memoria */ }
       }
@@ -29,6 +29,8 @@
     function saveState() { save('mam.state', S.state); }
     S.bals = j('mam.bals', {}); S.cm = null; S.balTok = 0; // filas de cada mes consultado: {"2026-12": {rows, at}}
     Object.keys(S.bals).forEach(function (k) { if (!S.bals[k] || !Array.isArray(S.bals[k].rows)) delete S.bals[k]; }); // formato viejo (solo totales): se vuelve a pedir
+    S.cmps = j('mam.cmps', {}); S.cmpTok = 0; S.cmpLoading = false; S.cmpErr = ''; S.ctab = 'Egreso'; // "Comparar": lo que devolvió la API por mes {"2026-12": {rows, months, infl, ctl, at}}
+    Object.keys(S.cmps).forEach(function (k) { var x = S.cmps[k]; if (!x || !Array.isArray(x.rows) || !x.months || typeof x.months !== 'object') delete S.cmps[k]; });
     function cleanLists(l) { l.pagos = (l.pagos || []).filter(function (x) { return x !== 'Pago'; }); return l; } // "Pago" es un estado de cobro, no un medio de pago
     cleanLists(S.lists);
 
@@ -44,7 +46,7 @@
     }
     if (installFrom(o.hash) && o.clearHash) o.clearHash();
 
-    function today() { var d = new Date(now()); return { year: d.getFullYear(), month: d.getMonth() + 1 }; }
+    function today() { var d = new Date(now()); return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }; }
     function freshForm(keep) {
       var t = today(), f = keep || {};
       return { concepto: f.concepto || 'Egreso', categoria: null, pago: f.pago || S.lastPago || '', detalle: '', total: '', year: f.year || t.year, month: f.month || t.month, editId: null, errors: [] };
@@ -82,12 +84,12 @@
       S.syncing = true; render();
       try {
         var res = await C.sync(S.state, function (op) {
-          return api(op.type, { id: op.id, fila: op.fila, mov: op.mov }).then(function (r) { if (r && r.ok) C.patchMonths(S.bals, op, r.fila); return r; }); // lo confirmado queda también en las filas guardadas
+          return api(op.type, { id: op.id, fila: op.fila, mov: op.mov }).then(function (r) { if (r && r.ok) { C.patchMonths(S.bals, op, r.fila); C.patchMonths(S.cmps, op, r.fila); } return r; }); // lo confirmado queda también en las filas guardadas
         });
         S.syncMsg = '';
         if (res.stopped) applyStop(res.stopped, res.retryMs);
         else if (res.failed) S.syncMsg = res.failed + ' movimiento(s) no se aceptaron. Revisalos abajo.';
-        saveState(); if (res.sent) save('mam.bals', S.bals);
+        saveState(); if (res.sent) { save('mam.bals', S.bals); save('mam.cmps', S.cmps); }
         if (!res.stopped) refreshLists();
       } finally { S.syncing = false; render(); }
     }
@@ -129,13 +131,34 @@
       } catch (e) { if (tok === S.balTok) S.balErr = 'offline'; }
       finally { if (tok === S.balTok) { S.balLoading = false; render(); } } // si el usuario ya cambió de mes, esta respuesta no pisa la pantalla
     }
+    /** Comparar: pide a la API el mes contra los 6 anteriores y el año pasado. Lo pendiente local se suma al mes al mostrarlo, así que no hace falta enviarlo antes. */
+    async function loadCompare(fresh) {
+      if (S.locked || !S.sessionPin || !S.cfg) return;
+      var tok = ++S.cmpTok, y = S.cm.year, m = S.cm.month; S.cmpLoading = true; S.cmpErr = ''; render();
+      try {
+        var r = await api('compare', { year: y, month: m, fresh: !!fresh });
+        if (S.locked || !S.sessionPin) return;
+        if (r && r.ok && r.months) {
+          S.cmps[ymKey(y, m)] = { rows: Array.isArray(r.rows) ? r.rows : [], months: r.months, infl: r.infl || {}, ctl: r.ctl || {}, at: now() };
+          Object.keys(S.cmps).sort(function (a, c) { return S.cmps[c].at - S.cmps[a].at; }).slice(MAX_MONTHS).forEach(function (k) { delete S.cmps[k]; });
+          save('mam.cmps', S.cmps);
+        } else if (tok === S.cmpTok) { if (r && r.error === 'bad_request') S.cmpErr = 'api'; else applyStop(r && r.error, r && r.retryMs); } // servidor sin la acción `compare` (API vieja)
+      } catch (e) { if (tok === S.cmpTok) S.cmpErr = 'offline'; }
+      finally { if (tok === S.cmpTok) { S.cmpLoading = false; render(); } }
+    }
+    /** Vuelve a pedir lo que muestra la pantalla actual: Comparar, o Cuentas (con sus tarjetas de comparación) o Movimientos. */
+    function loadMonth(fresh) { if (S.view === 'cmp') loadCompare(fresh); else { loadBalance(fresh); if (S.view === 'cuentas') loadCompare(fresh); } }
     function shiftMonth(d) {
       var t = today(), i = ymIdx(S.cm.year, S.cm.month) + d;
       if (i > ymIdx(t.year, t.month) || i < ymIdx(MIN_YEAR, 1)) return;
-      S.cm = { year: Math.floor(i / 12), month: i % 12 + 1 }; S.mlim = 100; loadBalance();
+      S.cm = { year: Math.floor(i / 12), month: i % 12 + 1 }; S.mlim = 100; loadMonth();
     }
-    function currentMonth() { S.cm = today(); S.mlim = 100; loadBalance(); }
-    function openCuentas() { S.cm = today(); go('cuentas'); loadBalance(); }
+    function currentMonth() { S.cm = today(); S.mlim = 100; loadMonth(); }
+    function openCuentas() { S.cm = today(); go('cuentas'); loadMonth(); }
+    function openCmp() { S.cm = today(); S.ctab = 'Egreso'; go('cmp'); loadCompare(); } // desde el Inicio: mes en curso, Gastos
+    function openCmpTab(tipo) { S.ctab = tipo === 'Ingreso' ? 'Ingreso' : 'Egreso'; go('cmp'); if (!S.cmps[ymKey(S.cm.year, S.cm.month)]) loadCompare(); } // desde una tarjeta de Cuentas: el mes que se estaba mirando
+    /** Desde Comparar: los movimientos de una categoría del mes que se está mirando. */
+    function cmpDrill(concepto, cat) { var cm = S.cm || today(); S.mf = { concepto: concepto, cats: [cat], label: cat }; S.mtipo = 'all'; S.mlim = 100; go('movs'); if (!S.bals[ymKey(cm.year, cm.month)]) loadBalance(); }
     function openMovs() { S.cm = today(); S.mf = null; S.mtipo = 'all'; S.mlim = 100; go('movs'); loadBalance(); }
     /** Desde Cuentas: ver los movimientos de una categoría (o de las "Otras", o de todo un tipo) del mes que se está mirando. */
     function drill(concepto, name, other) {
@@ -282,7 +305,7 @@
     }
     function toast() { return '<div class="toast' + (S.toast ? ' show' : '') + '" data-k="toast">' + esc(S.toast) + '</div>'; }
     function refreshBtn(act, label) {
-      return '<button class="refresh' + (S.refreshing || S.balLoading ? ' spin' : '') + '" data-act="' + act + '" data-k="' + (act === 'refresh' ? 'refresh' : 'reload-bal') + '" aria-label="' + label + '" title="Actualizar"' + (S.refreshing || S.balLoading ? ' disabled' : '') + '>↻</button>';
+      return '<button class="refresh' + (S.refreshing || (S.view === 'cmp' ? S.cmpLoading : S.balLoading) ? ' spin' : '') + '" data-act="' + act + '" data-k="' + (act === 'refresh' ? 'refresh' : 'reload-bal') + '" aria-label="' + label + '" title="Actualizar"' + (S.refreshing || (S.view === 'cmp' ? S.cmpLoading : S.balLoading) ? ' disabled' : '') + '>↻</button>';
     }
     function liHtml(mv, status, err, id, editable) {
       var st = status === 'sent' ? '✓' : status === 'error' ? '⚠ ' + esc(err) : '⏳ pendiente';
@@ -296,6 +319,7 @@
       return '<div data-k="home"><header><h1>Cuentas de mamá</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
         (S.syncMsg ? '<p class="note">' + esc(S.syncMsg) + '</p>' : '') +
         '<button class="bigbtn nav" data-act="open-cuentas" data-k="open-cuentas"><span>Cuentas de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
+        '<button class="bigbtn nav" data-act="open-cmp" data-k="open-cmp"><span>Comparar con lo normal</span><span>›</span></button>' +
         '<button class="bigbtn nav" data-act="open-movs" data-k="open-movs"><span>Movimientos de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
         '<button class="bigbtn primary" data-act="go-form" data-k="go-form">+ Anotar</button>' +
         '<div class="h2row"><h2>Últimas anotaciones</h2>' + refreshBtn('refresh', 'Actualizar la lista') + '</div>' +
@@ -325,7 +349,7 @@
       if (ent) {
         var v = ent.legacy ? { items: [], ingreso: ent.legacy.ingreso, egreso: ent.legacy.egreso } : C.monthView(ent.rows, S.state, cm.year, cm.month), sal = C.saldoOf(v), sign = sal > 0 ? '+ ' : sal < 0 ? '− ' : '', empty = 'Sin movimientos en ' + name + '.';
         body = blockHtml('Ingresos', 'ing', C.buildBlock(v.ingreso, 3), empty, 'Ingreso', v.items) + blockHtml('Gastos', 'egr', C.buildBlock(v.egreso, 3), empty, 'Egreso', v.items) +
-          '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div></section>';
+          '<section class="blk saldo" data-k="blk-saldo"><h2>Saldo</h2><div class="amt ' + (sal > 0 ? 'pos' : sal < 0 ? 'neg' : '') + '" data-k="saldo">' + sign + fmt(Math.abs(sal)) + '</div></section>' + cmpCards(cm);
         foot = '<p class="muted" data-k="bal-at">' + (S.balErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
       } else {
         body = '<section class="blk ing"><h2>Ingresos</h2></section><section class="blk egr"><h2>Gastos</h2></section><section class="blk saldo"><h2>Saldo</h2></section>' + noData(name);
@@ -342,6 +366,48 @@
         var part = gp.items.slice(0, left); left -= part.length;
         return '<h3 class="grp ' + (gp.concepto === 'Ingreso' ? 'ing' : 'egr') + '" data-k="grp">' + esc(gp.categoria) + '</h3><p class="grpsub">' + gp.count + (gp.count === 1 ? ' movimiento' : ' movimientos') + ' · ' + fmt(gp.total) + '</p><ul class="recent">' + part.map(one).join('') + '</ul>';
       }).join('') + '</div>';
+    }
+    // --- Comparar con lo normal (modelo y textos en core.js: MamCore.compareModel) ---
+    function money(n) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+    function cmpModel(cm, tipo) { var ent = S.cmps[ymKey(cm.year, cm.month)], t = today(); return ent ? C.compareModel(ent, S.state, cm.year, cm.month, t, tipo) : null; }
+    function cmpCard(tipo, name, md) {
+      var g = tipo === 'Egreso', sc = Math.max(md.cur, md.ref, 1) * 1.12;
+      return '<button class="cmpcard" data-act="cmp-card" data-v="' + tipo + '" data-k="card-' + (g ? 'egr' : 'ing') + '"><div class="cmpt"><span>' + name + '</span><span class="cmpst ' + md.st.cls + '">' + esc(md.st.txt) + '</span></div>' +
+        (md.ref ? '<div class="cmpmb" role="img" aria-label="' + esc(name + ': ' + money(md.cur) + '; lo normal ' + money(md.ref)) + '"><div class="bg"></div><div class="fl ' + (g ? 'egr' : 'ing') + '" style="width:' + md.cur / sc * 100 + '%"></div><div class="mk" style="left:calc(' + md.ref / sc * 100 + '% - 1px)"></div></div>' : '') +
+        '<div class="cmptx">' + esc(md.cardLine) + '</div>' + (md.cardExtra ? '<div class="cmptx cmpex">' + esc(md.cardExtra) + '</div>' : '') + '</button>';
+    }
+    /** Las dos tarjetas que van bajo el Saldo en Cuentas (cada una abre Comparar en su pestaña). */
+    function cmpCards(cm) {
+      if (S.cmpErr === 'api' && !S.cmps[ymKey(cm.year, cm.month)]) return ''; // servidor sin `compare`: Cuentas sigue como siempre
+      if (!S.cmps[ymKey(cm.year, cm.month)]) return S.cmpLoading ? '<p class="muted" data-k="cmp-wait">Cargando la comparación…</p>' : '';
+      return '<div class="cmpsec" data-k="cmp-cards">Comparado con lo normal</div>' + cmpCard('Ingreso', 'Ingresos', cmpModel(cm, 'Ingreso')) + cmpCard('Egreso', 'Gastos', cmpModel(cm, 'Egreso'));
+    }
+    function cmpChart(md) {
+      if (!md.bars.length) return '';
+      var mx = Math.max.apply(null, md.bars.map(function (b) { return b.v; }).concat([1])), cls = { cur: md.g ? 'egr' : 'ing', ref: 'ref', ly: 'ly' };
+      return '<div class="cmpchart" data-k="cmp-chart"><div class="cmprow" role="img" aria-label="' + esc(md.bars.map(function (b) { return b.n + ' ' + money(b.v); }).join('; ')) + '">' +
+        md.bars.map(function (b) { return '<div class="cmpcol"><div class="cmpv">' + money(b.v) + '</div><div class="cmpbr ' + cls[b.kind] + '" style="height:' + Math.max(b.v / mx * 150, 3) + 'px"></div></div>'; }).join('') + '</div>' +
+        '<div class="cmplb">' + md.bars.map(function (b) { return '<div>' + esc(b.n) + (b.s ? '<small>' + esc(b.s) + '</small>' : '') + '</div>'; }).join('') + '</div></div>';
+    }
+    function noCmp(name) {
+      return '<p class="muted" data-k="cmp-msg">' + (S.cmpLoading ? 'Cargando…' : S.cmpErr === 'api' ? 'Esta función todavía no está disponible en el servidor.' : S.cmpErr ? 'Sin conexión. No tengo guardados los datos de ' + esc(name) + '.' : 'No se pudieron cargar los datos.') + '</p>';
+    }
+    function viewCmp() {
+      var t = today(), cm = S.cm || t, name = mname(cm.year, cm.month), ent = S.cmps[ymKey(cm.year, cm.month)], g = S.ctab === 'Egreso', body, foot = '';
+      var tabs = '<div class="seg" data-k="ctabs">' + [['Egreso', 'Gastos'], ['Ingreso', 'Ingresos']].map(function (x) { return '<button class="' + (S.ctab === x[0] ? 'sel ' + (x[0] === 'Egreso' ? 'egr' : 'ing') : '') + '" data-act="ctab" data-v="' + x[0] + '" aria-pressed="' + (S.ctab === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
+      if (ent) {
+        var md = cmpModel(cm, S.ctab), concepto = g ? 'Egreso' : 'Ingreso';
+        var items = md.list.map(function (it) {
+          var inner = '<span class="cmpn"><span>' + esc(it.k) + '</span>' + (it.has ? '<span class="cmpgo">›</span>' : '') + '</span><span class="cmpp">' + esc(it.phrase) + '</span>';
+          return it.has ? '<button class="cmpmv" data-act="cmp-cat" data-c="' + concepto + '" data-v="' + esc(it.k) + '">' + inner + '</button>' : '<div class="cmpmv">' + inner + '</div>';
+        }).join('');
+        body = '<div class="cmpbig" data-k="cmp-head">' + esc(md.headPre) + (md.headB ? '<b>' + esc(md.headB) + '</b>' : '') + (md.sub ? '<span class="sub">' + esc(md.sub) + '</span>' : '') + '</div>' + cmpChart(md) +
+          (md.N ? '<div class="cmpsec" data-k="cmp-list-t">' + esc(md.listTitle) + '</div><div data-k="cmp-list">' + (items || '<div class="cmpnone">' + esc(md.listEmpty) + '</div>') + '</div>' : '') +
+          (md.otrosNote ? '<p class="cmpfine" data-k="cmp-otros">' + esc(md.otrosNote) + '</p>' : '') + '<p class="cmpfine" data-k="cmp-fine">' + md.fine.map(esc).join(' ') + '</p>';
+        foot = '<p class="muted" data-k="bal-at">' + (S.cmpErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
+      } else body = noCmp(name);
+      return '<div data-k="cmp"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar la comparación') + '</div>' +
+        monthNav(cm, t) + '<h1 class="ttl" data-k="ttl">Comparar · ' + name + '</h1>' + tabs + body + foot + toast() + '</div>';
     }
     function viewMovs() {
       var t = today(), cm = S.cm || t, name = mname(cm.year, cm.month), ent = S.bals[ymKey(cm.year, cm.month)], mf = S.mf, body, foot = '';
@@ -389,7 +455,7 @@
         '<h2>Mes</h2>' + monthPicker(f, t) +
         errs + '<button class="btn primary" data-act="save" data-k="save">' + (f.editId ? 'Guardar corrección' : f.concepto === 'Ingreso' ? 'Guardar ingreso' : 'Guardar gasto') + '</button>' + toast() + '</div>';
     }
-    function viewMain() { return S.view === 'form' ? viewForm() : S.view === 'cuentas' ? viewCuentas() : S.view === 'movs' ? viewMovs() : viewHome(); }
+    function viewMain() { return S.view === 'form' ? viewForm() : S.view === 'cuentas' ? viewCuentas() : S.view === 'cmp' ? viewCmp() : S.view === 'movs' ? viewMovs() : viewHome(); }
     function render() {
       var focus = root.querySelector && root.querySelector(':focus');
       var fk = focus && focus.getAttribute && focus.getAttribute('data-k'), pos = focus && focus.selectionStart;
@@ -415,7 +481,11 @@
       else if (a === 'month') { f.month = Number(v); render(); }
       else if (a === 'go-form') { S.form = freshForm({ concepto: f.concepto, pago: f.pago, year: f.year, month: f.month }); go('form'); }
       else if (a === 'open-cuentas') openCuentas();
-      else if (a === 'reload-bal') loadBalance(true);
+      else if (a === 'reload-bal') loadMonth(true);
+      else if (a === 'open-cmp') openCmp();
+      else if (a === 'cmp-card') openCmpTab(v);
+      else if (a === 'ctab') { S.ctab = v === 'Ingreso' ? 'Ingreso' : 'Egreso'; render(); }
+      else if (a === 'cmp-cat') cmpDrill(b.getAttribute('data-c'), v);
       else if (a === 'open-movs') openMovs();
       else if (a === 'drill') drill(b.getAttribute('data-c'), v, b.getAttribute('data-o') === '1');
       else if (a === 'mtipo') { S.mtipo = v; S.mlim = 100; render(); }
@@ -455,7 +525,7 @@
     }
     render();
     if (S.cfg && !S.pin) checkStatus();
-    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered, refreshRecent: refreshRecent, popstate: onPop, loadBalance: loadBalance };
+    return { S: S, render: render, tick: tick, doSync: doSync, pinEntered: pinEntered, refreshRecent: refreshRecent, popstate: onPop, loadBalance: loadBalance, loadCompare: loadCompare };
   }
   g.MamApp = { start: start };
 })(typeof globalThis !== 'undefined' ? globalThis : window);

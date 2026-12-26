@@ -232,6 +232,111 @@
     trimRecent(state);
   }
 
+  // ---------- "Comparar con lo normal" ----------
+  // Lo normal = mediana de los 6 meses anteriores (promedio si la mediana da 0), en pesos del mes elegido (inflación INDEC). Reglas: docs/COMPARAR.md.
+  var CMP = { MIN_HIST: 4, EXCL: 0.4, UP1: 1.15, UP2: 1.30, DN1: 0.70, DN2: 0.50, MAT: 0.03, OTROS: 'Otros ingresos', JUB: 'Jubilación' };
+  function cmpMoney(n) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+  function cmpMedian(a) { if (!a.length) return 0; var s = a.slice().sort(function (x, y) { return x - y; }), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; }
+  function cmpHabit(a) { var md = cmpMedian(a); return md > 0 ? md : (a.length ? sumOf(a) / a.length : 0); }
+  function cmpIdx(key) { var a = key.split('-'); return Number(a[0]) * 12 + Number(a[1]) - 1; }
+  function cmpKey(i) { return Math.floor(i / 12) + '-' + (i % 12 + 1); }
+  function cmpLabel(key) { var a = key.split('-'); return monthLabel(Number(a[0]), Number(a[1])); }
+  function cmpState(g, curso, st) {
+    if (st.N < CMP.MIN_HIST || st.ratio === null) return { cls: 'n', txt: 'Sin comparar', w: '' };
+    if (g) return st.ratio >= CMP.UP2 ? { cls: 'w2', txt: '▲▲ Mucho más de lo normal', w: 'mucho más de lo normal' } : st.ratio >= CMP.UP1 ? { cls: 'w1', txt: '▲ Más de lo normal', w: 'más de lo normal' } : { cls: 'ok', txt: '✓ Normal', w: 'dentro de lo normal' };
+    if (curso) return { cls: 'n', txt: st.jubPend ? 'Falta cobrar' : 'En camino', w: '' };
+    return st.ratio < CMP.DN2 ? { cls: 'w2', txt: '▼▼ Mucho menos de lo normal', w: 'mucho menos de lo normal' } : st.ratio < CMP.DN1 ? { cls: 'w1', txt: '▼ Menos de lo normal', w: 'menos de lo normal' } : st.ratio >= CMP.UP1 ? { cls: 'ok', txt: '▲ Más de lo normal', w: 'más de lo normal' } : { cls: 'ok', txt: '✓ Normal', w: 'dentro de lo normal' };
+  }
+  /** resp: respuesta de la API `compare` (filas del mes, totales de los 6 meses anteriores y del año pasado, inflación). state: lo pendiente en el aparato (se suma al mes, como en Cuentas).
+   *  today: {year, month, day}. tipo: 'Egreso' | 'Ingreso'. Para Ingreso, "Otros ingresos" (ventas de dólares, aportes) no entra en lo normal y se muestra aparte. */
+  function compareModel(resp, state, y, m, today, tipo) {
+    var g = tipo === 'Egreso', curso = !!today && today.year === y && today.month === m, key = y + '-' + m, ix = y * 12 + m - 1, i;
+    var months = resp.months || {}, infl = resp.infl || {}, ctl = resp.ctl || {}, prev = [];
+    for (i = 1; i <= 6; i++) prev.push(cmpKey(ix - i));
+    var ly = (y - 1) + '-' + m;
+    // pesos del mes elegido si ya tiene índice; si no, los del último mes con índice anterior; sin ningún índice no se ajusta
+    var L = null, best = -1;
+    if (key in infl) L = key; else Object.keys(infl).forEach(function (k) { var x = cmpIdx(k); if (x < ix && x > best) best = x; });
+    if (L === null && best >= 0) L = cmpKey(best);
+    var missing = false;
+    function factor(k) {
+      if (!L) return 1;
+      var f = 1, li = cmpIdx(L);
+      for (var j = cmpIdx(k) + 1; j <= li; j++) { var kk = cmpKey(j); if (kk in infl) f *= 1 + infl[kk] / 100; else missing = true; }
+      return f;
+    }
+    function keep(c) { return g || c !== CMP.OTROS; }
+    function catsOf(k) { var o = (months[k] || {})[tipo] || {}, r = {}; Object.keys(o).forEach(function (c) { if (keep(c)) r[c] = o[c]; }); return r; }
+    function tot(o) { return sumOf(Object.keys(o).map(function (c) { return o[c]; })); }
+    var mv = monthView(resp.rows || [], state || { queue: [], recent: [] }, y, m), curAll = {}, cur = {}, otros = 0;
+    (g ? mv.egreso : mv.ingreso).cats.forEach(function (c) { curAll[c.categoria] = c.total; if (keep(c.categoria)) cur[c.categoria] = c.total; });
+    if (!g) otros = curAll[CMP.OTROS] || 0;
+    var ms = prev.filter(function (k) { return tot(catsOf(k)) > 0; }), excl = [];
+    if (ms.length >= 3) {
+      var md = cmpMedian(ms.map(function (k) { return tot(catsOf(k)) * factor(k); }));
+      excl = ms.filter(function (k) { return tot(catsOf(k)) * factor(k) < CMP.EXCL * md; });
+      ms = ms.filter(function (k) { return excl.indexOf(k) < 0; });
+    }
+    var N = ms.length, curT = round2(tot(cur)), ref = N ? cmpHabit(ms.map(function (k) { return tot(catsOf(k)) * factor(k); })) : 0;
+    var lyV = tot(catsOf(ly)) > 0 ? tot(catsOf(ly)) * factor(ly) : null;
+    var names = {}; Object.keys(cur).forEach(function (c) { names[c] = 1; }); ms.forEach(function (k) { Object.keys(catsOf(k)).forEach(function (c) { names[c] = 1; }); });
+    var cats = Object.keys(names).map(function (c) {
+      var r = cmpHabit(ms.map(function (k) { return (catsOf(k)[c] || 0) * factor(k); })), v = cur[c] || 0;
+      return { k: c, cur: v, ref: r, d: v - r };
+    });
+    var jubPend = !g && cats.some(function (c) { return c.k === CMP.JUB && c.cur === 0 && c.ref > 0; });
+    var st = { N: N, ratio: ref ? curT / ref : null, jubPend: jubPend }, S = cmpState(g, curso, st), diff = curT - ref;
+    var days = curso ? new Date(y, m, 0).getDate() - today.day : null, marg = S.cls === 'ok' && diff > 0, $ = cmpMoney;
+    var out = { g: g, curso: curso, N: N, dias: days, cur: curT, ref: ref, ly: lyV, ratio: st.ratio, st: S, cats: cats, otros: round2(otros), jubPend: jubPend, L: L, excl: excl, headPre: '', headB: '', sub: '', cardLine: '', cardExtra: '', bars: [], listTitle: '', list: [], listEmpty: '', otrosNote: '', fine: [] };
+    // frase principal y línea de diferencia
+    if (N === 0) { out.headPre = 'Todavía no hay meses anteriores con datos para comparar.'; out.cardLine = 'Todavía no hay meses anteriores para comparar.'; }
+    else {
+      var dn = days > 1 ? ' Quedan ' + days + ' días.' : days === 1 ? ' Queda 1 día.' : '';
+      if (g) {
+        out.headPre = (curso ? 'Vas ' : 'Gastaste '); out.headB = S.w;
+        if (!S.w) { out.headPre = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.' : 'Gastaste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.'; out.headB = ''; }
+        out.sub = curso ? (diff < 0 ? 'Te quedan ' + $(-diff) + ' para llegar a lo normal del mes.' : marg ? 'Estás ' + $(diff) + ' por encima, todavía dentro del margen normal.' : 'Ya pasaste lo normal por ' + $(diff) + '.')
+          : $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo normal' + (marg ? ', dentro del margen' : '') + '.';
+        out.cardLine = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.' + dn : 'Gastaste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.';
+      } else if (curso) {
+        if (jubPend) { out.headPre = 'Todavía falta cobrar '; out.headB = 'la jubilación'; } else { out.headPre = 'Llevas cobrado '; out.headB = $(curT); }
+        out.sub = diff < 0 ? 'Falta cobrar ' + $(-diff) + ' para llegar a lo normal del mes.' : 'Ya cobraste lo normal del mes.';
+        out.cardLine = jubPend ? 'Todavía falta cobrar la jubilación.' : 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.';
+      } else {
+        out.headPre = 'Cobraste '; out.headB = S.w;
+        if (!S.w) { out.headPre = 'Cobraste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.'; out.headB = ''; }
+        out.sub = $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo normal.';
+        out.cardLine = 'Cobraste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.';
+      }
+      if (S.cls === 'n' && S.txt === 'Sin comparar') out.sub = '';
+    }
+    if (otros > 0) { out.cardExtra = 'Además entraron ' + $(otros) + ' en Otros ingresos.'; out.otrosNote = 'Además entraron ' + $(otros) + ' en Otros ingresos, que no se comparan con lo normal.'; }
+    // gráfico de 3 barras del total
+    if (N > 0) {
+      out.bars = [{ n: 'Este mes', s: curso ? 'hasta hoy' : '', v: curT, kind: 'cur' }, { n: 'Lo normal', s: N === 6 ? 'últimos 6 meses' : N + ' meses con datos', v: ref, kind: 'ref' }];
+      if (lyV !== null) out.bars.push({ n: 'Mismo mes', s: 'año pasado', v: lyV, kind: 'ly' });
+    }
+    // lo que más cambió: pocas categorías y solo las que pesan (3 % de lo normal)
+    var mat = CMP.MAT * ref, list;
+    if (!g && curso) { list = cats.filter(function (c) { return c.k === CMP.JUB && c.cur === 0 && c.ref > 0; }); out.listTitle = 'Lo que falta'; out.listEmpty = 'Nada importante pendiente.'; }
+    else {
+      list = cats.filter(function (c) { return g ? c.d >= mat : Math.abs(c.d) >= mat; }).sort(function (a, b) { return g ? b.d - a.d : Math.abs(b.d) - Math.abs(a.d); }).slice(0, 3);
+      out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo normal.' : 'Nada se movió mucho.';
+    }
+    if (N === 0) list = [];
+    out.list = list.map(function (c) { return { k: c.k, has: c.cur > 0, phrase: g ? $(c.d) + ' más que lo normal' : c.d >= 0 ? $(c.d) + ' más que lo normal' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo normal' }; });
+    // avisos al pie
+    if (N > 0 && N < 6) out.fine.push('Basado en ' + N + ' de los 6 meses.' + (N < CMP.MIN_HIST ? ' Con menos de ' + CMP.MIN_HIST + ' meses no se muestran avisos.' : ''));
+    excl.forEach(function (k) { out.fine.push('Se dejó afuera ' + cmpLabel(k) + ' de lo normal: tiene muy pocos datos y parece incompleto.'); });
+    if (!L) out.fine.push('No hay índices de inflación cargados: los montos no están ajustados.');
+    else {
+      out.fine.push('Montos en pesos ' + (curso ? 'de hoy' : 'de ' + cmpLabel(L)) + ', ajustados por inflación (INDEC).' + (missing ? ' Faltan índices de algunos meses: son aproximados.' : ''));
+      if (L !== key) out.fine.push(cmpLabel(key).charAt(0).toUpperCase() + cmpLabel(key).slice(1) + ' todavía no tiene inflación publicada: se usa la de ' + cmpLabel(L) + (ctl[L] ? '' : ' (provisoria)') + '.');
+      else if (!ctl[L]) out.fine.push('La inflación de ' + cmpLabel(L) + ' todavía no tiene control de INDEC (provisoria).');
+    }
+    return out;
+  }
+
   function saldoOf(bal) { return round2(bal.ingreso.total - bal.egreso.total); }
 
   function shouldLock(lastActive, now, limitMs) { return now - lastActive >= limitMs; }
@@ -241,6 +346,6 @@
   g.MamCore = {
     MESES: MESES, DEFAULT_LISTS: DEFAULT_LISTS, parseAmount: parseAmount, validateMov: validateMov, newId: newId,
     enqueueAdd: enqueueAdd, editMovement: editMovement, sync: sync, pendingCount: pendingCount, mergeRecent: mergeRecent, percents: percents, groupByCat: groupByCat, buildBlock: buildBlock, monthView: monthView, listView: listView, patchMonths: patchMonths, adoptRow: adoptRow, saldoOf: saldoOf,
-    addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
+    compareModel: compareModel, CMP: CMP, addHistory: addHistory, suggestions: suggestions, hashPin: hashPin, shouldLock: shouldLock, monthLabel: monthLabel
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
