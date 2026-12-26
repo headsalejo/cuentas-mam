@@ -319,7 +319,7 @@
       return '<div data-k="home"><header><h1>Cuentas de mamá</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
         (S.syncMsg ? '<p class="note">' + esc(S.syncMsg) + '</p>' : '') +
         '<button class="bigbtn nav" data-act="open-cuentas" data-k="open-cuentas"><span>Cuentas de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
-        '<button class="bigbtn nav" data-act="open-cmp" data-k="open-cmp"><span>Comparar con lo normal</span><span>›</span></button>' +
+        '<button class="bigbtn nav" data-act="open-cmp" data-k="open-cmp"><span>Comparar con lo habitual</span><span>›</span></button>' +
         '<button class="bigbtn nav" data-act="open-movs" data-k="open-movs"><span>Movimientos de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
         '<button class="bigbtn primary" data-act="go-form" data-k="go-form">+ Anotar</button>' +
         '<div class="h2row"><h2>Últimas anotaciones</h2>' + refreshBtn('refresh', 'Actualizar la lista') + '</div>' +
@@ -335,13 +335,16 @@
         (n ? '<button class="seeall" data-act="drill" data-c="' + concepto + '" data-v="" data-k="all-' + cls + '">Ver ' + (n === 1 ? 'el movimiento' : 'los ' + n + ' movimientos') + ' ›</button>' : '') + '</section>';
     }
     function mname(y, m) { return C.MESES[m - 1] + ' ' + y; }
-    function navBtn(act, label, sub, dis, cls) {
-      return '<button class="' + (cls || '') + '" data-act="' + act + '" data-k="' + act + '"' + (dis ? ' disabled' : '') + '>' + label + '<small>' + sub + '</small></button>';
-    }
+    /** Selector de mes (Cuentas, Movimientos y Comparar): el mes que se mira es el bloque azul oscuro del centro (solo el mes en curso lleva el subtítulo "mes en curso");
+     *  flechas claras a los lados con el mes al que llevan; y, solo si se mira otro mes, un botón claro "Mes en curso". */
     function monthNav(cm, t) {
       var i = ymIdx(cm.year, cm.month), it = ymIdx(t.year, t.month), pi = i - 1, ni = i + 1, pm = { year: Math.floor(pi / 12), month: pi % 12 + 1 }, nm = { year: Math.floor(ni / 12), month: ni % 12 + 1 };
-      var ab = function (x) { return C.MESES[x.month - 1].slice(0, 3) + (x.year !== cm.year ? ' ' + x.year : ''); };
-      return '<div class="mnav" data-k="mnav">' + navBtn('prev-month', '‹ Anterior', i <= ymIdx(MIN_YEAR, 1) ? '&nbsp;' : ab(pm), i <= ymIdx(MIN_YEAR, 1)) + navBtn('cur-month', 'Mes en curso', i === it ? 'estás acá' : ab(t), i === it, 'cur') + navBtn('next-month', 'Siguiente ›', i >= it ? '&nbsp;' : ab(nm), i >= it) + '</div>';
+      var ab = function (x) { return C.MESES[x.month - 1].slice(0, 3) + (x.year !== cm.year ? ' ' + x.year : ''); }, noPrev = i <= ymIdx(MIN_YEAR, 1), noNext = i >= it, nm0 = mname(cm.year, cm.month);
+      var arr = function (act, glyph, sub, dis, label) { return '<button class="arr" data-act="' + act + '" data-k="' + act + '" aria-label="' + label + '"' + (dis ? ' disabled' : '') + '><b>' + glyph + '</b><small>' + sub + '</small></button>'; };
+      return '<div data-k="mnav"><div class="mm">' + arr('prev-month', '‹', noPrev ? '&nbsp;' : ab(pm), noPrev, noPrev ? 'No hay meses anteriores' : 'Mes anterior: ' + mname(pm.year, pm.month)) +
+        '<div class="mes" data-k="mes"><span class="n" data-k="mes-n">' + nm0.charAt(0).toUpperCase() + nm0.slice(1) + '</span>' + (i === it ? '<span class="s">mes en curso</span>' : '') + '</div>' +
+        arr('next-month', '›', noNext ? '&nbsp;' : ab(nm), noNext, noNext ? 'No hay meses futuros' : 'Mes siguiente: ' + mname(nm.year, nm.month)) + '</div>' +
+        (i === it ? '' : '<button class="volver" data-act="cur-month" data-k="cur-month">Mes en curso</button>') + '</div>';
     }
     function noData(name) { return '<p class="muted" data-k="bal-msg">' + (S.balLoading ? 'Cargando…' : S.balErr ? 'Sin conexión. No tengo guardados los datos de ' + esc(name) + '.' : 'No se pudieron cargar los datos.') + '</p>'; }
     function viewCuentas() {
@@ -355,7 +358,7 @@
         body = '<section class="blk ing"><h2>Ingresos</h2></section><section class="blk egr"><h2>Gastos</h2></section><section class="blk saldo"><h2>Saldo</h2></section>' + noData(name);
       }
       return '<div data-k="cuentas"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar las cuentas') + '</div>' +
-        monthNav(cm, t) + '<h1 class="ttl" data-k="ttl">Cuentas de ' + name + '</h1>' + body + foot + toast() + '</div>';
+        '<h1 class="ttl" data-k="ttl">Cuentas</h1>' + monthNav(cm, t) + body + foot + toast() + '</div>';
     }
     function movsList(lv, grouped, lim) {
       var one = function (i) { return liHtml(i, i.status, i.err, i.id, i.editable); };
@@ -367,20 +370,20 @@
         return '<h3 class="grp ' + (gp.concepto === 'Ingreso' ? 'ing' : 'egr') + '" data-k="grp">' + esc(gp.categoria) + '</h3><p class="grpsub">' + gp.count + (gp.count === 1 ? ' movimiento' : ' movimientos') + ' · ' + fmt(gp.total) + '</p><ul class="recent">' + part.map(one).join('') + '</ul>';
       }).join('') + '</div>';
     }
-    // --- Comparar con lo normal (modelo y textos en core.js: MamCore.compareModel) ---
-    function money(n) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+    // --- Comparar con lo habitual (modelo y textos en core.js: MamCore.compareModel) ---
+    function money(n) { return '$\u00a0' + Math.round(n).toLocaleString('es-AR'); } // espacio que no se parte
     function cmpModel(cm, tipo) { var ent = S.cmps[ymKey(cm.year, cm.month)], t = today(); return ent ? C.compareModel(ent, S.state, cm.year, cm.month, t, tipo) : null; }
     function cmpCard(tipo, name, md) {
       var g = tipo === 'Egreso', sc = Math.max(md.cur, md.ref, 1) * 1.12;
       return '<button class="cmpcard" data-act="cmp-card" data-v="' + tipo + '" data-k="card-' + (g ? 'egr' : 'ing') + '"><div class="cmpt"><span>' + name + '</span><span class="cmpst ' + md.st.cls + '">' + esc(md.st.txt) + '</span></div>' +
-        (md.ref ? '<div class="cmpmb" role="img" aria-label="' + esc(name + ': ' + money(md.cur) + '; lo normal ' + money(md.ref)) + '"><div class="bg"></div><div class="fl ' + (g ? 'egr' : 'ing') + '" style="width:' + md.cur / sc * 100 + '%"></div><div class="mk" style="left:calc(' + md.ref / sc * 100 + '% - 1px)"></div></div>' : '') +
+        (md.ref ? '<div class="cmpmb" role="img" aria-label="' + esc(name + ': ' + money(md.cur) + '; lo habitual ' + money(md.ref)) + '"><div class="bg"></div><div class="fl ' + (g ? 'egr' : 'ing') + '" style="width:' + md.cur / sc * 100 + '%"></div><div class="mk" style="left:calc(' + md.ref / sc * 100 + '% - 1px)"></div></div>' : '') +
         '<div class="cmptx">' + esc(md.cardLine) + '</div>' + (md.cardExtra ? '<div class="cmptx cmpex">' + esc(md.cardExtra) + '</div>' : '') + '</button>';
     }
     /** Las dos tarjetas que van bajo el Saldo en Cuentas (cada una abre Comparar en su pestaña). */
     function cmpCards(cm) {
       if (S.cmpErr === 'api' && !S.cmps[ymKey(cm.year, cm.month)]) return ''; // servidor sin `compare`: Cuentas sigue como siempre
       if (!S.cmps[ymKey(cm.year, cm.month)]) return S.cmpLoading ? '<p class="muted" data-k="cmp-wait">Cargando la comparación…</p>' : '';
-      return '<div class="cmpsec" data-k="cmp-cards">Comparado con lo normal</div>' + cmpCard('Ingreso', 'Ingresos', cmpModel(cm, 'Ingreso')) + cmpCard('Egreso', 'Gastos', cmpModel(cm, 'Egreso'));
+      return '<div class="cmpsec" data-k="cmp-cards">Comparado con lo habitual</div>' + cmpCard('Ingreso', 'Ingresos', cmpModel(cm, 'Ingreso')) + cmpCard('Egreso', 'Gastos', cmpModel(cm, 'Egreso'));
     }
     function cmpChart(md) {
       if (!md.bars.length) return '';
@@ -407,7 +410,7 @@
         foot = '<p class="muted" data-k="bal-at">' + (S.cmpErr ? 'Sin conexión. Datos de las ' : 'Actualizado a las ') + hhmm(ent.at) + '</p>';
       } else body = noCmp(name);
       return '<div data-k="cmp"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar la comparación') + '</div>' +
-        monthNav(cm, t) + '<h1 class="ttl" data-k="ttl">Comparar · ' + name + '</h1>' + tabs + body + foot + toast() + '</div>';
+        '<h1 class="ttl" data-k="ttl">Comparar</h1>' + monthNav(cm, t) + tabs + body + foot + toast() + '</div>';
     }
     function viewMovs() {
       var t = today(), cm = S.cm || t, name = mname(cm.year, cm.month), ent = S.bals[ymKey(cm.year, cm.month)], mf = S.mf, body, foot = '';
@@ -424,7 +427,7 @@
       } else body = noData(name);
       if (ent && ent.legacy) body = '<p class="err" data-k="movs-old">Falta actualizar el servidor para ver los movimientos. Avisale a Ale.</p>';
       return '<div data-k="movs"><div class="topbar"><button class="back" data-act="back" data-k="back">‹ Volver</button>' + refreshBtn('reload-bal', 'Actualizar los movimientos') + '</div>' +
-        monthNav(cm, t) + '<h1 class="ttl" data-k="ttl">' + (mf ? esc(mf.label) : 'Movimientos de ' + esc(name)) + '</h1>' + (mf ? '<p class="muted" data-k="sub">' + esc(name) + '</p>' : '') + bar + body + foot + toast() + '</div>';
+        '<h1 class="ttl" data-k="ttl">' + (mf ? esc(mf.label) : 'Movimientos') + '</h1>' + monthNav(cm, t) + bar + body + foot + toast() + '</div>';
     }
     // selector propio de mes y año (botones): las listas nativas no abren en el ícono de iOS 15
     function cap(x) { return x.charAt(0).toUpperCase() + x.slice(1); }

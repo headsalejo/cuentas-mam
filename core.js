@@ -232,10 +232,10 @@
     trimRecent(state);
   }
 
-  // ---------- "Comparar con lo normal" ----------
-  // Lo normal = mediana de los 6 meses anteriores (promedio si la mediana da 0), en pesos del mes elegido (inflación INDEC). Reglas: docs/COMPARAR.md.
+  // ---------- "Comparar con lo habitual" ----------
+  // Lo habitual = mediana de los 6 meses anteriores (promedio si la mediana da 0), en pesos del mes elegido (inflación INDEC). Reglas: docs/COMPARAR.md.
   var CMP = { MIN_HIST: 4, EXCL: 0.4, UP1: 1.15, UP2: 1.30, DN1: 0.70, DN2: 0.50, MAT: 0.03, OTROS: 'Otros ingresos', JUB: 'Jubilación' };
-  function cmpMoney(n) { return '$ ' + Math.round(n).toLocaleString('es-AR'); }
+  function cmpMoney(n) { return '$\u00a0' + Math.round(n).toLocaleString('es-AR'); } // espacio que no se parte: el $ no queda solo al final de una línea
   function cmpMedian(a) { if (!a.length) return 0; var s = a.slice().sort(function (x, y) { return x - y; }), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; }
   function cmpHabit(a) { var md = cmpMedian(a); return md > 0 ? md : (a.length ? sumOf(a) / a.length : 0); }
   function cmpIdx(key) { var a = key.split('-'); return Number(a[0]) * 12 + Number(a[1]) - 1; }
@@ -243,12 +243,12 @@
   function cmpLabel(key) { var a = key.split('-'); return monthLabel(Number(a[0]), Number(a[1])); }
   function cmpState(g, curso, st) {
     if (st.N < CMP.MIN_HIST || st.ratio === null) return { cls: 'n', txt: 'Sin comparar', w: '' };
-    if (g) return st.ratio >= CMP.UP2 ? { cls: 'w2', txt: '▲▲ Mucho más de lo normal', w: 'mucho más de lo normal' } : st.ratio >= CMP.UP1 ? { cls: 'w1', txt: '▲ Más de lo normal', w: 'más de lo normal' } : { cls: 'ok', txt: '✓ Normal', w: 'dentro de lo normal' };
+    if (g) return st.ratio >= CMP.UP2 ? { cls: 'w2', txt: '▲▲ Mucho más de lo habitual', w: 'mucho más de lo habitual' } : st.ratio >= CMP.UP1 ? { cls: 'w1', txt: '▲ Más de lo habitual', w: 'más de lo habitual' } : { cls: 'ok', txt: '✓ Habitual', w: 'dentro de lo habitual' };
     if (curso) return { cls: 'n', txt: st.jubPend ? 'Falta cobrar' : 'En camino', w: '' };
-    return st.ratio < CMP.DN2 ? { cls: 'w2', txt: '▼▼ Mucho menos de lo normal', w: 'mucho menos de lo normal' } : st.ratio < CMP.DN1 ? { cls: 'w1', txt: '▼ Menos de lo normal', w: 'menos de lo normal' } : st.ratio >= CMP.UP1 ? { cls: 'ok', txt: '▲ Más de lo normal', w: 'más de lo normal' } : { cls: 'ok', txt: '✓ Normal', w: 'dentro de lo normal' };
+    return st.ratio < CMP.DN2 ? { cls: 'w2', txt: '▼▼ Mucho menos de lo habitual', w: 'mucho menos de lo habitual' } : st.ratio < CMP.DN1 ? { cls: 'w1', txt: '▼ Menos de lo habitual', w: 'menos de lo habitual' } : st.ratio >= CMP.UP1 ? { cls: 'ok', txt: '▲ Más de lo habitual', w: 'más de lo habitual' } : { cls: 'ok', txt: '✓ Habitual', w: 'dentro de lo habitual' };
   }
   /** resp: respuesta de la API `compare` (filas del mes, totales de los 6 meses anteriores y del año pasado, inflación). state: lo pendiente en el aparato (se suma al mes, como en Cuentas).
-   *  today: {year, month, day}. tipo: 'Egreso' | 'Ingreso'. Para Ingreso, "Otros ingresos" (ventas de dólares, aportes) no entra en lo normal y se muestra aparte. */
+   *  today: {year, month, day}. tipo: 'Egreso' | 'Ingreso'. Para Ingreso, "Otros ingresos" (ventas de dólares, aportes) no entra en lo habitual y se muestra aparte. */
   function compareModel(resp, state, y, m, today, tipo) {
     var g = tipo === 'Egreso', curso = !!today && today.year === y && today.month === m, key = y + '-' + m, ix = y * 12 + m - 1, i;
     var months = resp.months || {}, infl = resp.infl || {}, ctl = resp.ctl || {}, prev = [];
@@ -294,40 +294,40 @@
       var dn = days > 1 ? ' Quedan ' + days + ' días.' : days === 1 ? ' Queda 1 día.' : '';
       if (g) {
         out.headPre = (curso ? 'Vas ' : 'Gastaste '); out.headB = S.w;
-        if (!S.w) { out.headPre = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.' : 'Gastaste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.'; out.headB = ''; }
-        out.sub = curso ? (diff < 0 ? 'Te quedan ' + $(-diff) + ' para llegar a lo normal del mes.' : marg ? 'Estás ' + $(diff) + ' por encima, todavía dentro del margen normal.' : 'Ya pasaste lo normal por ' + $(diff) + '.')
-          : $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo normal' + (marg ? ', dentro del margen' : '') + '.';
-        out.cardLine = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.' + dn : 'Gastaste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.';
+        if (!S.w) { out.headPre = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' habituales.' : 'Gastaste ' + $(curT) + '; lo habitual son unos ' + $(ref) + '.'; out.headB = ''; }
+        out.sub = curso ? (diff < 0 ? 'Te quedan ' + $(-diff) + ' para llegar a lo habitual del mes.' : marg ? 'Estás ' + $(diff) + ' por encima, todavía dentro del margen habitual.' : 'Ya pasaste lo habitual por ' + $(diff) + '.')
+          : $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo habitual' + (marg ? ', dentro del margen' : '') + '.';
+        out.cardLine = curso ? 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' habituales.' + dn : 'Gastaste ' + $(curT) + '; lo habitual son unos ' + $(ref) + '.';
       } else if (curso) {
         if (jubPend) { out.headPre = 'Todavía falta cobrar '; out.headB = 'la jubilación'; } else { out.headPre = 'Llevas cobrado '; out.headB = $(curT); }
-        out.sub = diff < 0 ? 'Falta cobrar ' + $(-diff) + ' para llegar a lo normal del mes.' : 'Ya cobraste lo normal del mes.';
-        out.cardLine = jubPend ? 'Todavía falta cobrar la jubilación.' : 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' normales.';
+        out.sub = diff < 0 ? 'Falta cobrar ' + $(-diff) + ' para llegar a lo habitual del mes.' : 'Ya cobraste lo habitual del mes.';
+        out.cardLine = jubPend ? 'Todavía falta cobrar la jubilación.' : 'Llevas ' + $(curT) + ' de unos ' + $(ref) + ' habituales.';
       } else {
         out.headPre = 'Cobraste '; out.headB = S.w;
-        if (!S.w) { out.headPre = 'Cobraste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.'; out.headB = ''; }
-        out.sub = $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo normal.';
-        out.cardLine = 'Cobraste ' + $(curT) + '; lo normal son unos ' + $(ref) + '.';
+        if (!S.w) { out.headPre = 'Cobraste ' + $(curT) + '; lo habitual son unos ' + $(ref) + '.'; out.headB = ''; }
+        out.sub = $(Math.abs(diff)) + ' ' + (diff >= 0 ? 'más' : 'menos') + ' que lo habitual.';
+        out.cardLine = 'Cobraste ' + $(curT) + '; lo habitual son unos ' + $(ref) + '.';
       }
       if (S.cls === 'n' && S.txt === 'Sin comparar') out.sub = '';
     }
-    if (otros > 0) { out.cardExtra = 'Además entraron ' + $(otros) + ' en Otros ingresos.'; out.otrosNote = 'Además entraron ' + $(otros) + ' en Otros ingresos, que no se comparan con lo normal.'; }
+    if (otros > 0) { out.cardExtra = 'Además entraron ' + $(otros) + ' en Otros ingresos.'; out.otrosNote = 'Además entraron ' + $(otros) + ' en Otros ingresos, que no se comparan con lo habitual.'; }
     // gráfico de 3 barras del total
     if (N > 0) {
-      out.bars = [{ n: 'Este mes', s: curso ? 'hasta hoy' : '', v: curT, kind: 'cur' }, { n: 'Lo normal', s: N === 6 ? 'últimos 6 meses' : N + ' meses con datos', v: ref, kind: 'ref' }];
+      out.bars = [{ n: 'Este mes', s: curso ? 'hasta hoy' : '', v: curT, kind: 'cur' }, { n: 'Lo habitual', s: N === 6 ? 'últimos 6 meses' : N + ' meses con datos', v: ref, kind: 'ref' }];
       if (lyV !== null) out.bars.push({ n: 'Mismo mes', s: 'año pasado', v: lyV, kind: 'ly' });
     }
-    // lo que más cambió: pocas categorías y solo las que pesan (3 % de lo normal)
+    // lo que más cambió: pocas categorías y solo las que pesan (3 % de lo habitual)
     var mat = CMP.MAT * ref, list;
     if (!g && curso) { list = cats.filter(function (c) { return c.k === CMP.JUB && c.cur === 0 && c.ref > 0; }); out.listTitle = 'Lo que falta'; out.listEmpty = 'Nada importante pendiente.'; }
     else {
       list = cats.filter(function (c) { return g ? c.d >= mat : Math.abs(c.d) >= mat; }).sort(function (a, b) { return g ? b.d - a.d : Math.abs(b.d) - Math.abs(a.d); }).slice(0, 3);
-      out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo normal.' : 'Nada se movió mucho.';
+      out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo habitual.' : 'Nada se movió mucho.';
     }
     if (N === 0) list = [];
-    out.list = list.map(function (c) { return { k: c.k, has: c.cur > 0, phrase: g ? $(c.d) + ' más que lo normal' : c.d >= 0 ? $(c.d) + ' más que lo normal' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo normal' }; });
+    out.list = list.map(function (c) { return { k: c.k, has: c.cur > 0, phrase: g ? $(c.d) + ' más que lo habitual' : c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual' }; });
     // avisos al pie
     if (N > 0 && N < 6) out.fine.push('Basado en ' + N + ' de los 6 meses.' + (N < CMP.MIN_HIST ? ' Con menos de ' + CMP.MIN_HIST + ' meses no se muestran avisos.' : ''));
-    excl.forEach(function (k) { out.fine.push('Se dejó afuera ' + cmpLabel(k) + ' de lo normal: tiene muy pocos datos y parece incompleto.'); });
+    excl.forEach(function (k) { out.fine.push('Se dejó afuera ' + cmpLabel(k) + ' de lo habitual: tiene muy pocos datos y parece incompleto.'); });
     if (!L) out.fine.push('No hay índices de inflación cargados: los montos no están ajustados.');
     else {
       out.fine.push('Montos en pesos ' + (curso ? 'de hoy' : 'de ' + cmpLabel(L)) + ', ajustados por inflación (INDEC).' + (missing ? ' Faltan índices de algunos meses: son aproximados.' : ''));
