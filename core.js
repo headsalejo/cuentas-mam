@@ -324,7 +324,7 @@
       out.listTitle = 'Lo que más cambió'; out.listEmpty = g ? 'Nada se salió de lo habitual.' : 'Nada se movió mucho.';
     }
     if (N === 0) list = [];
-    out.list = list.map(function (c) { return { k: c.k, has: c.cur > 0, phrase: g ? $(c.d) + ' más que lo habitual' : c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual' }; });
+    out.list = list.map(function (c) { var base = g || c.d >= 0 ? $(c.d) + ' más que lo habitual' : curso ? 'Todavía falta ' + $(-c.d) : $(-c.d) + ' menos que lo habitual'; return { k: c.k, has: c.cur > 0, ref: c.ref, phrase: base + ' (' + $(c.ref) + ')' }; }); // el valor habitual de esa categoría va entre paréntesis
     // avisos al pie
     if (N > 0 && N < 6) out.fine.push('Basado en ' + N + ' de los 6 meses.' + (N < CMP.MIN_HIST ? ' Con menos de ' + CMP.MIN_HIST + ' meses no se muestran avisos.' : ''));
     excl.forEach(function (k) { out.fine.push('Se dejó afuera ' + cmpLabel(k) + ' de lo habitual: tiene muy pocos datos y parece incompleto.'); });
