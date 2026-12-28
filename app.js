@@ -5,7 +5,7 @@
   var MIN_YEAR = 2015, MAX_MONTHS = 14, LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  var VERSION = '0.9.1'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
+  var VERSION = '0.9.2'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
   function hhmm(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 
@@ -328,11 +328,11 @@
     function viewHome() {
       var t = today(), pend = C.pendingCount(S.state);
       var recent = S.state.recent.slice(0, 15).map(function (r) { return liHtml(r.mov, r.status, r.err, r.id, true); }).join('');
-      return '<div data-k="home"><header><h1>Cuentas de mamá</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
+      return '<div data-k="home"><header><h1>Cuentas de AleM</h1><button class="badge' + (pend ? ' warn' : '') + '" data-act="sync" data-k="pending">' + (S.syncing ? 'Enviando…' : pend ? pend + ' sin enviar' : 'Todo enviado ✓') + '</button></header>' +
         (S.syncMsg ? '<p class="note">' + esc(S.syncMsg) + '</p>' : '') +
-        '<button class="bigbtn nav" data-act="open-cuentas" data-k="open-cuentas"><span>Cuentas de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
+        '<button class="bigbtn nav" data-act="open-cuentas" data-k="open-cuentas"><span>Cuentas del mes</span><span>›</span></button>' +
         '<button class="bigbtn nav" data-act="open-cmp" data-k="open-cmp"><span>Comparar con lo habitual</span><span>›</span></button>' +
-        '<button class="bigbtn nav" data-act="open-movs" data-k="open-movs"><span>Movimientos de ' + C.MESES[t.month - 1] + '</span><span>›</span></button>' +
+        '<button class="bigbtn nav" data-act="open-movs" data-k="open-movs"><span>Movimientos del mes</span><span>›</span></button>' +
         '<button class="bigbtn primary" data-act="go-form" data-k="go-form">+ Anotar</button>' +
         '<div class="h2row"><h2>Últimas anotaciones</h2>' + refreshBtn('refresh', 'Actualizar la lista') + '</div>' +
         (recent ? '<ul class="recent" data-k="recent">' + recent + '</ul>' : '<p class="muted">Todavía no hay movimientos en este aparato.</p>') +
