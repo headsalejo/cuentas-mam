@@ -5,7 +5,7 @@
   var MIN_YEAR = 2015, MAX_MONTHS = 14, LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  var VERSION = '0.9.3'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
+  var VERSION = '0.9.4'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
   function hhmm(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 
