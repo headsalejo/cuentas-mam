@@ -1,11 +1,11 @@
-/* Interfaz de "Cuentas de mamá". Se monta con MamApp.start({root, storage, fetch, now, hash}). */
+/* Interfaz de "Cuentas de AleM". Se monta con MamApp.start({root, storage, fetch, now, hash}). */
 (function (g) {
   'use strict';
   var C = g.MamCore;
   var MIN_YEAR = 2015, MAX_MONTHS = 14, LOCK_MS = 5 * 60 * 1000, LOCAL_FAILS = 5, LOCAL_LOCK_MS = 60 * 1000, SYNC_EVERY_MS = 30000, TIMEOUT_MS = 30000;
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  var VERSION = '0.9.2'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
+  var VERSION = '0.9.3'; // se muestra en el Inicio; subirla con cada publicación (y el service worker)
   function fmt(n) { return '$ ' + Number(n).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
   function hhmm(ts) { return new Date(ts).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); }
 
@@ -300,11 +300,11 @@
     // --- vistas ---
     var TITLES = { unlock: 'Ingresá tu PIN', enter: 'Ingresá tu PIN', create1: 'Elegí un PIN de 4 números', create2: 'Repetí el PIN', change1: 'Elegí el PIN nuevo', change2: 'Repetí el PIN nuevo' };
     function viewPin() {
-      if (!S.cfg) return '<div class="card" data-k="install"><h1>Cuentas de mamá</h1><p>Esta app todavía no está instalada en este aparato. Pegá acá el enlace de instalación que te pasó Ale.</p>' +
+      if (!S.cfg) return '<div class="card" data-k="install"><h1>Cuentas de AleM</h1><p>Esta app todavía no está instalada en este aparato. Pegá acá el enlace de instalación que te pasó Ale.</p>' +
         '<input data-k="link" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Pegá el enlace acá">' +
         (S.msg ? '<p class="err" data-k="install-msg">' + esc(S.msg) + '</p>' : '') + '<button class="btn primary" data-act="install-link" data-k="install-link">Instalar</button></div>';
-      if (S.mode === 'checking') return '<div class="card"><h1>Cuentas de mamá</h1><p data-k="pin-msg">Conectando…</p></div>';
-      if (S.mode === 'offline') return '<div class="card"><h1>Cuentas de mamá</h1><p class="err" data-k="pin-msg">' + esc(S.msg) + '</p>' + (S.detail ? '<p><small data-k="pin-detail">Detalle: ' + esc(S.detail) + '</small></p>' : '') + '<button class="btn" data-act="retry">Reintentar</button></div>';
+      if (S.mode === 'checking') return '<div class="card"><h1>Cuentas de AleM</h1><p data-k="pin-msg">Conectando…</p></div>';
+      if (S.mode === 'offline') return '<div class="card"><h1>Cuentas de AleM</h1><p class="err" data-k="pin-msg">' + esc(S.msg) + '</p>' + (S.detail ? '<p><small data-k="pin-detail">Detalle: ' + esc(S.detail) + '</small></p>' : '') + '<button class="btn" data-act="retry">Reintentar</button></div>';
       var dots = ''; for (var i = 0; i < 4; i++) dots += '<span class="dot' + (i < S.keypad.length ? ' on' : '') + '"></span>';
       var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', '⌫'].map(function (k) {
         return k === '' ? '<span></span>' : '<button class="key" data-act="key" data-v="' + k + '">' + k + '</button>';
